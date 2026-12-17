@@ -25,7 +25,7 @@ The environment has no Docker daemon, no PocketBase binary and no network/DNS fo
 - Run full target-runtime tests. Verify native field constructors/migrations, dynamic schema transactions, auth token parsing and rule bypass isolation, native file upload/download lifecycle, Esky wake/cron and file cleanup under failed transactions.
 - File-backed ZIP import/clone uses native PocketBase filesystem side effects in DB transactions. Reconciliation and fault injection for rollback/orphans must be completed before production use.
 - Schema conversion rejects file-column type changes and populated attachment-column removal; validate non-destructive conversion and adding constrained/generated fields to existing datasets. Full date-range constraints and safe backfill remain gaps.
-- Grid is a functional initial editor, not a complete spreadsheet UX. Column resize/order, keyboard/paste edge cases, visual validation and file-create workflow need further work. Some advanced actions use JSON editors and prompts. Full UI parity and polished file navigation/bulk uploads are not complete.
+- UI now includes typed spreadsheet editing, range selection/clipboard, keyboard navigation, view column resizing/reordering, row history, folder navigation, drag/drop multi-file upload, file preview/edit/share, schema/key/permission forms, guided imports, activity and storage settings. Frontend typecheck/build and browser UAT remain unrun. Backend limitations remain: required attachments on initial row creation, recursive folder deletion, atomic file batches, clearing existing schema bounds/defaults, account-management parity and richer grant discovery. Multi-file uploads/deletes are explicitly sequential and report partial completion; no claim of atomicity. JSON values and interactive API requests intentionally use JSON editors.
 - XLSX parser is a bounded ordinary-cell reader, not a full Excel implementation. No macro/external workbook execution. Formula caches only. Archive limits are 8 MiB compressed, 16 MiB expanded; interoperability and malicious archive tests must pass.
 - Structured query scan cap is 10,000 records; production-scale indexed querying and snapshot semantics require review. Quotas are conservative/estimated, not byte-perfect.
 - History pruning currently disables rollback for a pruned resource rather than risk restoring incomplete history. Exact audit delta storage, global admin-key user management parity, key read-use tracking, complete OpenAPI schemas, global anonymous abuse controls, richer error envelopes and full acceptance-criteria mapping still require completion or verification.
@@ -41,3 +41,7 @@ PB_BIN=/absolute/path/to/pocketbase RELEASE_DIR="$PWD/release" node --test tests
 bash scripts/build-esky.sh 0.0.1-dev
 docker compose build
 ```
+
+## UI follow-up
+
+The UI follow-up preserves the PocketBase Base shell and introduces no new runtime dependencies. Verify all new forms in browser UAT, especially revision conflicts, paste validation, keyboard focus, drag/drop, folder navigation and file sharing, import sheet/mapping selection, narrow screens, admin privilege boundaries and schema previews. No CI or deployment was run for this follow-up.

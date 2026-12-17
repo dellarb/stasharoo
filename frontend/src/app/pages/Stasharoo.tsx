@@ -3,10 +3,10 @@ import {Link,useParams} from 'react-router'
 import {pb,invalidateSessionOn401} from '../../core/lib/pb'
 import {Notice,PageHeader} from '../../core/ui/Parts'
 import {PublicationPanel,Portability,ImportResource,Rollback,ApiConsole,download} from './StasharooExtras'
+import {DataGrid,type Column,type GridRow} from './StasharooGrid'
 type Obj=Record<string,unknown>
 type Resource={id:string;kind:string;slug:string;name:string;owner:string;description:string;permissions:string[];schema_revision:number;public_read?:boolean;public_list?:boolean;public_cache_seconds?:number;file_config?:Obj}
-type Column={id:string;key:string;type:string;label:string;required:boolean;unique:boolean;generated?:string;values?:string[]}
-type Row=Obj&{id:string;_revision:number}
+type Row=GridRow
 type Key={id:string;name:string;enabled:boolean;administrator:boolean;expires:string;manager:string;provision:string[];global:Record<string,string[]>}
 type Actor={admin:boolean;provision:string[]}
 const perms=['read','create','update','delete','manage_structure','control_access','delete_resource']
@@ -44,43 +44,11 @@ function ListPage({kind}:{kind:'tables'|'buckets'}){
 }
 export const TablesPage=()=> <ListPage kind="tables"/>
 export const BucketsPage=()=> <ListPage kind="buckets"/>
-function decode(c:Column,v:string):unknown{
-  if(c.type==='integer'||c.type==='decimal'){if(!v.trim()||!Number.isFinite(Number(v)))throw Error('Enter a valid number');return Number(v)}
-  if(c.type==='boolean')return v==='true'
-  if(c.type==='json'||c.type==='multiple_select')return JSON.parse(v)
-  return v
-}
 function str(x:unknown){return typeof x==='string'?x:x===undefined||x===null?'':JSON.stringify(x)}
-function Cell({column,value,editable,save}:{column:Column;value:unknown;editable:boolean;save:(v:unknown)=>void}){
-  const [draft,setDraft]=useState(str(value))
-  useEffect(()=>{setDraft(str(value))},[value])
-  const commit=()=>{if(draft!==str(value))try{save(decode(column,draft))}catch{setDraft(str(value))}}
-  if(!editable||column.generated||column.type==='file')return <span>{str(value)}</span>
-  if(column.type==='boolean')return <input aria-label={column.label} type="checkbox" checked={value===true} onChange={e=>save(e.target.checked)}/>
-  if(column.type==='single_select')return <select aria-label={column.label} value={str(value)} onChange={e=>save(e.target.value)}><option value="">—</option>{column.values?.map(v=><option key={v}>{v}</option>)}</select>
-  return <input aria-label={column.label} value={draft} onChange={e=>setDraft(e.target.value)} onBlur={commit} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();if(e.key==='Escape'){setDraft(str(value));e.preventDefault()}}}/>
-}
 function TableData({base,resource,columns}:{base:string;resource:Resource;columns:Column[]}){
-  const [page,setPage]=useState(1),[filter,setFilter]=useState(''),[sort,setSort]=useState('id'),[draft,setDraft]=useState<Obj>({}),[selected,setSelected]=useState<string[]>([])
-  const q=useCallback(()=>api<{rows:Row[];has_more:boolean}>(base+'/rows?'+new URLSearchParams({page:String(page),filter,sort})),[base,page,filter,sort])
-  const {data,error,reload,setError}=useLoad(q)
-  const change=async(row:Row,key:string,value:unknown)=>{try{await api(base+'/rows/'+row.id,'PATCH',{[key]:value,_revision:row._revision});await reload()}catch(e){setError(msg(e))}}
-  const add=async()=>{try{await api(base+'/rows','POST',draft);setDraft({});await reload()}catch(e){setError(msg(e))}}
-  const remove=async()=>{if(!window.confirm('Delete selected rows?'))return;try{await api(base+'/rows/bulk','POST',{operations:(data?.rows||[]).filter(r=>selected.includes(r.id)).map(r=>({operation:'delete',id:r.id,data:{_revision:r._revision}}))});setSelected([]);await reload()}catch(e){setError(msg(e))}}
-  const paste=async(e:React.ClipboardEvent<HTMLTableCellElement>,rowIndex:number,colIndex:number)=>{
-    const text=e.clipboardData.getData('text/plain');if(!text.includes('\t')&&!text.includes('\n'))return
-    e.preventDefault()
-    try{
-      if(!resource.permissions.includes('update'))throw Error('Update permission required')
-      const cells=text.replace(/\r\n/g,'\n').replace(/\n$/,'').split('\n').map(x=>x.split('\t'))
-      const ops=cells.map((values,i)=>{const row=data?.rows[rowIndex+i];if(!row)throw Error('Paste exceeds loaded rows');const patch:Obj={_revision:row._revision};values.forEach((v,j)=>{const col=columns[colIndex+j];if(!col||col.generated||col.type==='file')throw Error('Paste includes unsupported column');patch[col.key]=decode(col,v)});return {operation:'update',id:row.id,data:patch}})
-      await api(base+'/rows/bulk','POST',{operations:ops});await reload()
-    }catch(err){setError(msg(err))}
-  }
-  return <section className="panel sr-stack">{error&&<Notice tone="error">{error}</Notice>}<div className="sr-line"><input placeholder="Filter e.g. code.eq.4100" aria-label="Filter" value={filter} onChange={e=>{setFilter(e.target.value);setPage(1)}}/><Button onClick={()=>void reload()}>Refresh</Button>{resource.permissions.includes('delete')&&<Button disabled={!selected.length} onClick={()=>void remove()}>Delete selected</Button>}</div>
-    <div className="sr-grid"><table><thead><tr><th>✓</th>{columns.map(c=><th key={c.id}><button type="button" onClick={()=>setSort(sort===c.key?'-'+c.key:c.key)}>{c.label}</button></th>)}</tr></thead><tbody>{data?.rows.map((r,i)=><tr key={r.id}><td><input type="checkbox" aria-label={'Select '+r.id} checked={selected.includes(r.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,r.id]:old.filter(x=>x!==r.id))}/></td>{columns.map((c,j)=><td key={c.id} onPaste={e=>void paste(e,i,j)}>{c.type==='file'?<AttachmentCell base={base} row={r} column={c} resource={resource} reload={reload} onError={setError}/>:<Cell column={c} value={r[c.key]} editable={resource.permissions.includes('update')} save={v=>void change(r,c.key,v)}/>} </td>)}</tr>)}{resource.permissions.includes('create')&&<tr><td><Button onClick={()=>void add()}>Add</Button></td>{columns.map(c=><td key={c.id}><Cell column={c} value={draft[c.key]} editable={true} save={v=>setDraft(old=>({...old,[c.key]:v}))}/></td>)}</tr>}</tbody></table></div>
-    <div className="sr-line"><Button disabled={page===1} onClick={()=>setPage(x=>x-1)}>Previous</Button><span>Page {page}</span><Button disabled={!data?.has_more} onClick={()=>setPage(x=>x+1)}>Next</Button></div>
-  </section>
+ const [row,setRow]=useState<Row|null>(null),[events,setEvents]=useState<Obj[]>([]),[error,setError]=useState('')
+ const history=async(r:Row)=>{setRow(r);setEvents([]);setError('');try{setEvents((await api<{events:Obj[]}>(base+'/rows/'+r.id+'/history')).events)}catch(e){setError(msg(e))}}
+ return <><DataGrid base={base} columns={columns} permissions={resource.permissions} history={r=>void history(r)} attachment={(r,c,reload,onError)=><AttachmentCell base={base} row={r} column={c} resource={resource} reload={reload} onError={onError}/>}/>{row&&<section className="panel sr-stack"><div className="sr-line"><h3>Row history · {row.id}</h3><Button onClick={()=>setRow(null)}>Close</Button></div>{error&&<Notice tone="error">{error}</Notice>}{events.map(e=><details key={str(e.id)}><summary>{str(e.operation)} · {str(e.created)} · {str(e.id)}</summary><pre>{JSON.stringify(e.delta,null,2)}</pre></details>)}<Rollback base={base}/></section>}</>
 }
 function SchemaEditor({base,resource,columns,reload}:{base:string;resource:Resource;columns:Column[];reload:()=>Promise<void>}){
   const [key,setKey]=useState(''),[type,setType]=useState('text'),[label,setLabel]=useState(''),[required,setRequired]=useState(false),[unique,setUnique]=useState(false),[options,setOptions]=useState('{}'),[error,setError]=useState('')

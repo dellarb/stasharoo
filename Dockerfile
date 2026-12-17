@@ -32,7 +32,7 @@ ENV PB_BUILD_TARGET=$PB_VERSION
 # Time zone for displayed dates; keep in step with the runtime TZ below.
 ARG VITE_TIMEZONE=Australia/Perth
 ENV VITE_TIMEZONE=$VITE_TIMEZONE
-RUN npm run build
+RUN npm run build && ./node_modules/.bin/tsc -p vendor/fflate/tsconfig.json
 
 # --- runtime ------------------------------------------------------------------
 # A supported Alpine release, digest-pinned like the bases above.
@@ -52,6 +52,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 # App code — read-only in the image. Schema changes ship as migrations by
 # rebuilding, never by editing the running container.
 COPY pb_hooks/ /pb_hooks/
+COPY --from=frontend /src/.archive-build/ /pb_hooks/vendor/fflate/
 COPY pb_migrations/ /pb_migrations/
 COPY --from=frontend /src/dist/ /pb_public/
 

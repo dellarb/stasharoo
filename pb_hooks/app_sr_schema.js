@@ -48,7 +48,7 @@ function create(app,p,kind,b){
 function add(app,p,r,b){
   a.requirePerm(app,p,r,"manage_structure")
   const defs=columns(r),d=parse(b)
-  if(defs.length>=100||defs.some(x=>x.key===d.key))a.fail(409,"Duplicate or too many columns")
+  if(a.first(app,"sr_counters","counter_key = {:k}",{k:"retired:"+r.id+":"+d.key})||defs.length>=100||defs.some(x=>x.key===d.key))a.fail(409,"Duplicate or too many columns")
   // Required/generated/default changes on populated tables need a validated backfill.
   const c=a.backing(app,r)
   if((d.required||d.generated||d.unique||"default" in d)&&a.list(app,c.id,"id != ''",{},"",1).length)a.fail(409,"Adding this column to a populated table requires a validated backfill")

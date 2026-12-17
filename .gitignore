@@ -33,3 +33,5 @@ docs/implementation.md
 release/
 release.tar.gz*
 .cache/
+
+/frontend/.archive-build/

@@ -29,6 +29,7 @@ function mutate(app,p,r,op,id,b,batch="",restore=false){
   if(op==="delete"){
     a.event(app,p,r,"row_deleted",row.id,{before,after:null,revision:rev+1},batch);app.delete(row);return {id:row.id,_revision:rev+1,deleted:true}
   }
+  require(__hooks+"/app_sr_admin.js").enforceGrowth(app,JSON.stringify(b).length)
   if(op==="create"){row.set("created_by",actor);if(restore&&id)row.id=id}
   for(const k of Object.keys(b)){
     if(k==="_revision")continue

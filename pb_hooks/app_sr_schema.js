@@ -32,6 +32,7 @@ function create(app,p,kind,b){
   if(typeof b.name!=="string"||!b.name.trim()||b.name.length>200)a.fail(422,"Invalid resource name")
   if(a.first(app,"sr_resources","kind = {:k} && slug = {:s}",{k:kind,s:b.slug}))a.fail(409,"Slug already in use")
   const who=a.owner(app,p.admin&&b.owner?b.owner:p.manager)
+  require(__hooks+"/app_sr_admin.js").enforceCreate(app,kind,who)
   const defs=kind==="tables"?(b.columns||[]).map(c=>parse(c)):[]
   if(defs.length>100||new Set(defs.map(x=>x.key)).size!==defs.length)a.fail(422,"Invalid or duplicate columns")
   const common=[{name:"created",type:"autodate",onCreate:true},{name:"updated",type:"autodate",onCreate:true,onUpdate:true},{name:"revision",type:"number",onlyInt:true},{name:"created_by",type:"text",max:64},{name:"updated_by",type:"text",max:64}]

@@ -34,7 +34,7 @@ function mutate(e,app,p,r,op,b){
     const path=canonical(b.path),folder=op==="folder";parents(app,c,path)
     if(a.first(app,c.id,"path = {:p}",{p:path}))a.fail(409,"Path already exists")
     const values={path,folder,description:String(b.description||"").slice(0,4000),revision:1,created_by:actor,updated_by:actor}
-    if(!folder){const f=e.findUploadedFiles("file");if(f.length!==1||f[0].size>20971520)a.fail(422,"Exactly one file up to 20 MiB required");values.blob=f[0];values.original_name=String(f[0].originalName).slice(0,255);values.byte_size=f[0].size}
+    if(!folder){const f=e.findUploadedFiles("file");if(f.length!==1||f[0].size>require(__hooks+"/app_sr_admin.js").uploadLimit(app))a.fail(422,"Exactly one file up to 20 MiB required");require(__hooks+"/app_sr_admin.js").enforceGrowth(app,f[0].size);values.blob=f[0];values.original_name=String(f[0].originalName).slice(0,255);values.byte_size=f[0].size}
     const row=a.save(app,c.id,values);a.event(app,p,r,folder?"folder_created":"file_created",row.id,{after:info(row)})
     return a.effective(app,p,r).includes("read")?info(row):{id:row.id,_revision:1}
   }
@@ -49,8 +49,8 @@ function mutate(e,app,p,r,op,b){
   const values={revision:old._revision+1,updated_by:actor}
   if(op==="replace"){
     if(old.folder)a.fail(422,"Cannot replace folder content")
-    const f=e.findUploadedFiles("file");if(f.length!==1||f[0].size>20971520)a.fail(422,"Exactly one file up to 20 MiB required")
-    values.blob=f[0];values.original_name=String(f[0].originalName).slice(0,255);values.byte_size=f[0].size;clearShare(app,r,row.id)
+    const f=e.findUploadedFiles("file");if(f.length!==1||f[0].size>require(__hooks+"/app_sr_admin.js").uploadLimit(app))a.fail(422,"Exactly one file up to 20 MiB required")
+    require(__hooks+"/app_sr_admin.js").enforceGrowth(app,f[0].size);values.blob=f[0];values.original_name=String(f[0].originalName).slice(0,255);values.byte_size=f[0].size;clearShare(app,r,row.id)
   }else{
     if("description" in b)values.description=String(b.description).slice(0,4000)
     if("path" in b&&b.path!==old.path){
@@ -111,7 +111,7 @@ function attachment(e,op){
     const row=rows.rowBy(app,r,routes.path(e,"id"));revision(row,b)
     const before=row.getStringSlice(d.key)
     if(op==="delete"){const f=routes.path(e,"file");if(!before.includes(f))a.fail(404,"Attachment not found");row.set(d.key+"-",f)}
-    else{const fs=e.findUploadedFiles("file");if(!fs.length||fs.length>d.max_files||fs.some(f=>f.size>d.max_size))a.fail(422,"Invalid files");row.set(b.operation==="append"?d.key+"+":d.key,fs)}
+    else{const fs=e.findUploadedFiles("file");if(!fs.length||fs.length>d.max_files||fs.some(f=>f.size>Math.min(d.max_size,require(__hooks+"/app_sr_admin.js").uploadLimit(app))))a.fail(422,"Invalid files");require(__hooks+"/app_sr_admin.js").enforceGrowth(app,fs.reduce((n,f)=>n+f.size,0));row.set(b.operation==="append"?d.key+"+":d.key,fs)}
     const rev=row.getInt("revision")+1;row.set("revision",rev);row.set("updated_by",p.kind+":"+p.id);app.save(row)
     a.event(app,p,r,"attachments_changed",row.id,{field:d.id,before_count:before.length,after_count:row.getStringSlice(d.key).length,revision:rev})
     return a.effective(app,p,r).includes("read")?rows.snapshot(r,row):{id:row.id,_revision:rev}

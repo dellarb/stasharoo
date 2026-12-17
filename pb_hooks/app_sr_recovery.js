@@ -22,6 +22,7 @@ function deletedValues(r,d){
 function state(app,r,id){const row=a.byId(app,a.backing(app,r).id,id);return {exists:!!row,revision:row?row.getInt("revision"):rows.idRevision(app,r,id),row}}
 function plan(app,p,r,b){
   a.requirePerm(app,p,r,"read")
+  const floor=a.first(app,"sr_counters","counter_key = {:k}",{k:"history_floor:"+r.id});if(floor&&floor.getInt("value")>0)a.fail(409,"History has been pruned; rollback is disabled for this resource pending complete history validation")
   const steps=[],mode=b.mode
   if(mode==="batch"){
     if(typeof b.batch!=="string"||!/^[a-f0-9]{64}$/.test(b.batch))a.fail(422,"Invalid batch ID")

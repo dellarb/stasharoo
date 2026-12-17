@@ -58,6 +58,7 @@ function history(e,byRow=false){
   return read(e,(app,p)=>{
     const r=ref(e,app,p,byRow?"tables":kind(e)),have=a.requirePerm(app,p,r,"read"),q=e.request.url.query(),after=Number(q.get("after")||0)
     if(!Number.isSafeInteger(after)||after<0)a.fail(422,"Invalid cursor")
+    const floor=a.first(app,"sr_counters","counter_key = {:k}",{k:"history_floor:"+r.id});if(after&&floor&&after<floor.getInt("value"))a.fail(409,"History cursor expired; resynchronise current state")
     let filter="resource = {:r} && cursor > {:after}",params={r:r.id,after}
     if(byRow){filter+=" && record_id = {:i}";params.i=path(e,"id")}
     if(!have.includes("control_access"))filter+=" && operation != 'access_changed' && operation != 'share_issued' && operation != 'share_revoked' && operation != 'publication_changed'"

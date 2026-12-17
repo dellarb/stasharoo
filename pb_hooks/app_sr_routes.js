@@ -28,7 +28,7 @@ function schema(e,op){
   return write(e,(app,p,b)=>s.add(app,p,ref(e,app,p,"tables"),b))
 }
 function row(e,op){
-  if(op==="list")return read(e,(app,p)=>rows.query(e,app,p,ref(e,app,p,"tables")))
+  if(op==="list")return read(e,(app,p)=>require(__hooks+"/app_sr_query.js").query(e,app,p,ref(e,app,p,"tables")))
   if(op==="get")return read(e,(app,p)=>{const r=ref(e,app,p,"tables");a.requirePerm(app,p,r,"read");return rows.snapshot(r,rows.rowBy(app,r,path(e,"id")))})
   return write(e,(app,p,b)=>{const r=ref(e,app,p,"tables");if(op==="bulk")return rows.bulk(app,p,r,b.operations);if(op==="upsert")return rows.upsert(app,p,r,b);return rows.mutate(app,p,r,op,path(e,"id"),b)})
 }
@@ -60,7 +60,7 @@ function history(e,byRow=false){
     if(!Number.isSafeInteger(after)||after<0)a.fail(422,"Invalid cursor")
     let filter="resource = {:r} && cursor > {:after}",params={r:r.id,after}
     if(byRow){filter+=" && record_id = {:i}";params.i=path(e,"id")}
-    if(!have.includes("control_access"))filter+=" && operation != 'access_changed'"
+    if(!have.includes("control_access"))filter+=" && operation != 'access_changed' && operation != 'share_issued' && operation != 'share_revoked' && operation != 'publication_changed'"
     const events=a.list(app,"sr_events",filter,params,"cursor",101),out=events.slice(0,100).map(ev=>({id:ev.id,cursor:ev.getInt("cursor"),actor:ev.getString("actor"),operation:ev.getString("operation"),record_id:ev.getString("record_id"),batch:ev.getString("batch"),created:ev.getString("created"),delta:a.json(ev,"delta",{})}))
     return {events:out,next_cursor:out.length?out[out.length-1].cursor:after,has_more:events.length>100}
   })

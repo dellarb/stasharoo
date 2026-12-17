@@ -19,8 +19,7 @@ function publicTable(e,op){
   return rts.response(e,()=>{headers(e);const app=e.app,r=publicResource(app,"tables",rts.path(e,"ref"))
     if(op==="schema")return {columns:schema.columns(r).map(safeColumn)}
     if(op==="row")return safeRow(r,rows.rowBy(app,r,rts.path(e,"id")))
-    const pg=page(e),result=a.list(app,a.backing(app,r).id,"id != ''",{},"id",pg.limit+1,(pg.page-1)*pg.limit)
-    return {...pg,has_more:result.length>pg.limit,rows:result.slice(0,pg.limit).map(x=>safeRow(r,x))}
+    return require(__hooks+"/app_sr_query.js").query(e,app,null,r,true)
   })
 }
 function listBucket(e,app,r){const pg=page(e),result=a.list(app,a.backing(app,r).id,"id != ''",{},"path",pg.limit+1,(pg.page-1)*pg.limit);return {...pg,has_more:result.length>pg.limit,files:result.slice(0,pg.limit).map(row=>({id:row.id,path:row.getString("path"),folder:row.getBool("folder"),byte_size:row.getInt("byte_size")}))}}

@@ -59,6 +59,7 @@ function run(app,p,r,b,data){
 function input(e,b){
   const format=b.format||"json";if(!["json","csv","xlsx"].includes(format))a.fail(422,"Unsupported import format")
   const out={...b,format}
+  if(typeof out.columns==="string"){try{out.columns=JSON.parse(out.columns)}catch{a.fail(422,"Invalid columns")}}
   if(typeof out.mapping==="string"){try{out.mapping=JSON.parse(out.mapping)}catch{a.fail(422,"Invalid column mapping")}}
   if(format==="xlsx")out.rows=require(__hooks+"/app_sr_xlsx.js").workbook(require(__hooks+"/app_sr_archive.js").upload(e),b.sheet).rows
   if(format==="csv"&&out.csv===undefined)out.csv=require(__hooks+"/app_sr_archive.js").text(require(__hooks+"/app_sr_archive.js").upload(e,"file",2000000))

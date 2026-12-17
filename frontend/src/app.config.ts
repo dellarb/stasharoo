@@ -1,6 +1,7 @@
 import { Navigate } from 'react-router'
 import { createElement } from 'react'
 import { TablesPage, BucketsPage, ResourcePage, KeysPage, TrashPage, DocsPage } from './app/pages/Stasharoo'
+import { ActivityPage, AdminPage } from './app/pages/StasharooExtras'
 import type { AppDefinition } from './core/lib/types'
 const Home=()=>createElement(Navigate,{to:'/tables',replace:true})
 export const app:AppDefinition={
@@ -11,12 +12,14 @@ export const app:AppDefinition={
     {to:'/tables',label:'Tables',icon:'table'},
     {to:'/buckets',label:'Buckets',icon:'grid'},
     {to:'/keys',label:'API keys',icon:'key'},
+    {to:'/activity',label:'Activity',icon:'clock'},
+    {to:'/storage-settings',label:'Storage & retention',icon:'settings',minRole:'admin'},
     {to:'/recycle-bin',label:'Recycle bin',icon:'trash'},
     {to:'/api-docs',label:'API docs',icon:'download'},
   ],
   routes:[
     {path:'tables',component:TablesPage},{path:'buckets',component:BucketsPage},
     {path:'resources/:kind/:ref',component:ResourcePage},{path:'keys',component:KeysPage},
-    {path:'recycle-bin',component:TrashPage},{path:'api-docs',component:DocsPage},
+    {path:'activity',component:ActivityPage},{path:'storage-settings',component:AdminPage,minRole:'admin'},{path:'recycle-bin',component:TrashPage},{path:'api-docs',component:DocsPage},
   ],
 }

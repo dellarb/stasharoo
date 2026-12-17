@@ -8,7 +8,9 @@ function publication(e){
     if(b.confirm!==r.getString("slug")||typeof b.public_read!=="boolean"||("public_list" in b&&typeof b.public_list!=="boolean"))a.fail(422,"Confirm publication with slug and explicit boolean flags")
     if(b.public_list&&(r.getString("kind")!=="buckets"||!b.public_read))a.fail(422,"Listing requires public bucket downloads")
     const before={public_read:r.getBool("public_read"),public_list:r.getBool("public_list")}
-    const after={public_read:b.public_read,public_list:b.public_read&&r.getString("kind")==="buckets"&&b.public_list===true}
+    const cache=b.public_cache_seconds===undefined?r.getInt("public_cache_seconds"):b.public_cache_seconds
+    if(!Number.isSafeInteger(cache)||cache<0||cache>86400)a.fail(422,"Invalid public cache age")
+    const after={public_read:b.public_read,public_list:b.public_read&&r.getString("kind")==="buckets"&&b.public_list===true,public_cache_seconds:b.public_read?cache:0}
     a.save(app,"sr_resources",after,r);a.event(app,p,r,"publication_changed","",{before,after});return after
   })
 }
@@ -67,7 +69,7 @@ function content(e,mode){
       else{const sh=share(e);r=sh.r;if(r.getString("kind")!=="buckets")a.fail(404,"Not found");if(mode==="share-file"){if(sh.target==="bucket")a.fail(404,"Not found");row=files.find(app,r,sh.target)}else{if(sh.target!=="bucket")a.fail(404,"Not found");row=files.find(app,r,rts.path(e,"id"))}}
       if(row.getBool("folder"))a.fail(404,"Not found");stored=row.getString("blob");name=row.getString("original_name")||row.getString("path").split("/").pop()
     }
-    return files.download(e,app,row,stored,name)
+    return files.download(e,app,row,stored,name,mode.startsWith("public-")?r.getInt("public_cache_seconds"):0)
   }catch(err){return e.json(err.status||404,{error:"Not found"})}
 }
 module.exports={publication,publicTable,publicList,links,sharedList,content}

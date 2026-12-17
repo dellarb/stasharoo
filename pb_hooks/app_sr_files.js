@@ -2,13 +2,14 @@ const a=require(__hooks+"/app_sr_auth.js")
 const routes=require(__hooks+"/app_sr_routes.js")
 const rows=require(__hooks+"/app_sr_rows.js")
 const schema=require(__hooks+"/app_sr_schema.js")
+const meta=require(__hooks+"/app_sr_file_meta.js"),archive=require(__hooks+"/app_sr_archive.js")
 function canonical(path){
   if(typeof path!=="string"||!path||path.length>1024||/[\\%\x00-\x1f\x7f]/.test(path)||path.startsWith("/")||path.endsWith("/"))a.fail(422,"Invalid logical path")
   const parts=path.split("/")
   if(parts.length>24||parts.some(x=>!x||x==="."||x===".."||x.length>255||x.trim()!==x))a.fail(422,"Invalid path segment")
   return path
 }
-function info(row){return {id:row.id,path:row.getString("path"),description:row.getString("description"),folder:row.getBool("folder"),original_name:row.getString("original_name"),byte_size:row.getInt("byte_size"),created:row.getString("created"),updated:row.getString("updated"),_revision:row.getInt("revision")}}
+function info(row){return {id:row.id,path:row.getString("path"),description:row.getString("description"),folder:row.getBool("folder"),original_name:row.getString("original_name"),byte_size:row.getInt("byte_size"),mime_type:row.getString("mime_type"),sha256:row.getString("sha256"),created:row.getString("created"),updated:row.getString("updated"),_revision:row.getInt("revision")}}
 function find(app,r,id){const row=a.byId(app,a.backing(app,r).id,id);if(!row)a.fail(404,"File not found");return row}
 function byPath(app,r,path){const row=a.first(app,a.backing(app,r).id,"path = {:p}",{p:canonical(path)});if(!row)a.fail(404,"File not found");return row}
 function parents(app,c,path){
@@ -34,7 +35,7 @@ function mutate(e,app,p,r,op,b){
     const path=canonical(b.path),folder=op==="folder";parents(app,c,path)
     if(a.first(app,c.id,"path = {:p}",{p:path}))a.fail(409,"Path already exists")
     const values={path,folder,description:String(b.description||"").slice(0,4000),revision:1,created_by:actor,updated_by:actor}
-    if(!folder){const f=e.findUploadedFiles("file");if(f.length!==1||f[0].size>require(__hooks+"/app_sr_admin.js").uploadLimit(app))a.fail(422,"Exactly one file up to 20 MiB required");require(__hooks+"/app_sr_admin.js").enforceGrowth(app,f[0].size);values.blob=f[0];values.original_name=String(f[0].originalName).slice(0,255);values.byte_size=f[0].size}
+    if(!folder){const f=e.findUploadedFiles("file");if(f.length!==1||f[0].size>require(__hooks+"/app_sr_admin.js").uploadLimit(app))a.fail(422,"Exactly one file up to 20 MiB required");require(__hooks+"/app_sr_admin.js").enforceGrowth(app,f[0].size);values.blob=f[0];Object.assign(values,meta.checked(app,r,f[0]))}
     const row=a.save(app,c.id,values);a.event(app,p,r,folder?"folder_created":"file_created",row.id,{after:info(row)})
     return a.effective(app,p,r).includes("read")?info(row):{id:row.id,_revision:1}
   }
@@ -50,7 +51,7 @@ function mutate(e,app,p,r,op,b){
   if(op==="replace"){
     if(old.folder)a.fail(422,"Cannot replace folder content")
     const f=e.findUploadedFiles("file");if(f.length!==1||f[0].size>require(__hooks+"/app_sr_admin.js").uploadLimit(app))a.fail(422,"Exactly one file up to 20 MiB required")
-    require(__hooks+"/app_sr_admin.js").enforceGrowth(app,f[0].size);values.blob=f[0];values.original_name=String(f[0].originalName).slice(0,255);values.byte_size=f[0].size;clearShare(app,r,row.id)
+    require(__hooks+"/app_sr_admin.js").enforceGrowth(app,f[0].size);values.blob=f[0];Object.assign(values,meta.checked(app,r,f[0]));clearShare(app,r,row.id)
   }else{
     if("description" in b)values.description=String(b.description).slice(0,4000)
     if("path" in b&&b.path!==old.path){
@@ -76,17 +77,19 @@ function fileRoute(e,op){
   if(op==="list"||op==="get")return routes.read(e,(app,p)=>{const r=routes.ref(e,app,p,"buckets");a.requirePerm(app,p,r,"read");return op==="list"?list(e,app,p,r):info(find(app,r,routes.path(e,"id")))})
   return routes.write(e,(app,p,b)=>mutate(e,app,p,routes.ref(e,app,p,"buckets"),op,b))
 }
-function download(e,app,row,stored,name){
+function download(e,app,row,stored,name,cache=0){
   if(!stored||!name)a.fail(404,"File not found")
   const fs=app.newFilesystem()
   try{
     const h=e.response.header()
-    h.set("Cache-Control","private, no-store")
+    const bytes=archive.stored(app,row,stored,20971520),type=meta.mime(bytes),hash=archive.sha256(bytes),safe=["image/png","image/jpeg","image/gif","image/webp","application/pdf"].includes(type)
+    h.set("Cache-Control",cache>0?"public, max-age="+cache:"private, no-store")
     h.set("X-Content-Type-Options","nosniff")
-    h.set("Content-Disposition","attachment; filename*=UTF-8''"+encodeURIComponent(name))
+    h.set("ETag",'"'+hash+'"')
+    h.set("Content-Type",type)
+    h.set("Content-Disposition",(safe?"inline":"attachment")+"; filename*=UTF-8''"+encodeURIComponent(name))
     h.set("Content-Security-Policy","default-src 'none'; sandbox")
-    // PocketBase's server handles Range and conditional requests. Force download
-    // until safe inline type detection is verified on the target runtime.
+    if(!safe)e.request.url.rawQuery=(e.request.url.rawQuery?e.request.url.rawQuery+"&":"")+"download=1"
     return fs.serve(e.response,e.request,row.baseFilesPath()+"/"+stored,name)
   }finally{fs.close()}
 }

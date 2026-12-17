@@ -19,7 +19,7 @@ function resource(e,op){
   return write(e,(app,p,b)=>{
     const r=ref(e,app,p)
     if(op==="delete"){a.requirePerm(app,p,r,"delete_resource");if(b.confirm!==r.getString("slug"))a.fail(422,"Confirm using resource slug");a.save(app,"sr_resources",{trashed_at:new Date().toISOString()},r);a.event(app,p,r,"resource_trashed","",{});return {id:r.id,trashed:true}}
-    a.requirePerm(app,p,r,"manage_structure");const changes={};if("name" in b){if(typeof b.name!=="string"||!b.name.trim()||b.name.length>200)a.fail(422,"Invalid name");changes.label=b.name}if("description" in b)changes.description=String(b.description).slice(0,4000)
+    a.requirePerm(app,p,r,"manage_structure");const changes={};if("name" in b){if(typeof b.name!=="string"||!b.name.trim()||b.name.length>200)a.fail(422,"Invalid name");changes.label=b.name}if("description" in b)changes.description=String(b.description).slice(0,4000);if("file_config" in b){if(r.getString("kind")!=="buckets")a.fail(422,"Bucket settings only");changes.file_config=require(__hooks+"/app_sr_file_meta.js").parse(b.file_config)}
     a.save(app,"sr_resources",changes,r);a.event(app,p,r,"resource_updated","",changes);return a.describe(app,p,r)
   })
 }

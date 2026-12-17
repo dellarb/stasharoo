@@ -54,7 +54,7 @@ function counter(app,k){const r=first(app,"sr_counters","counter_key = {:k}",{k}
 function event(app,p,r,operation,record_id,delta,batch=""){
   return save(app,"sr_events",{resource:r.id,actor:p.kind+":"+p.id,operation,record_id:record_id||"",batch,cursor:counter(app,"event_cursor"),delta})
 }
-function describe(app,p,r){return {id:r.id,kind:r.getString("kind"),slug:r.getString("slug"),name:r.getString("label"),description:r.getString("description"),owner:r.getString("owner"),schema_revision:r.getInt("schema_revision"),permissions:effective(app,p,r),public_read:r.getBool("public_read"),public_list:r.getBool("public_list"),trashed_at:r.getString("trashed_at")}}
+function describe(app,p,r){return {id:r.id,kind:r.getString("kind"),slug:r.getString("slug"),name:r.getString("label"),description:r.getString("description"),owner:r.getString("owner"),schema_revision:r.getInt("schema_revision"),permissions:effective(app,p,r),public_read:r.getBool("public_read"),public_list:r.getBool("public_list"),trashed_at:r.getString("trashed_at"),file_config:json(r,"file_config",{}),public_cache_seconds:r.getInt("public_cache_seconds")}}
 function keyInfo(k){return {id:k.id,name:k.getString("label"),manager:k.getString("manager"),enabled:k.getBool("enabled"),administrator:k.getBool("administrator"),expires:k.getString("expires"),last_used:k.getString("last_used"),global:json(k,"global_grants",{}),provision:json(k,"provision",[])}}
 function keyAccess(p,k){if(!k||(!p.admin&&(p.kind!=="user"||p.id!==k.getString("manager"))))fail(404,"Key not found");if(k.getBool("administrator")&&!(p.kind==="user"&&p.admin))fail(403,"Human administrator required")}
 function keyOptions(p,b,k){

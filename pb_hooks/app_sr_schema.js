@@ -36,12 +36,12 @@ function create(app,p,kind,b){
   const defs=kind==="tables"?(b.columns||[]).map(c=>parse(c)):[]
   if(defs.length>100||new Set(defs.map(x=>x.key)).size!==defs.length)a.fail(422,"Invalid or duplicate columns")
   const common=[{name:"created",type:"autodate",onCreate:true},{name:"updated",type:"autodate",onCreate:true,onUpdate:true},{name:"revision",type:"number",onlyInt:true},{name:"created_by",type:"text",max:64},{name:"updated_by",type:"text",max:64}]
-  const files=[{name:"path",type:"text",required:true,max:1024},{name:"description",type:"text",max:4000},{name:"folder",type:"bool"},{name:"blob",type:"file",protected:true,maxSelect:1,maxSize:20971520},{name:"original_name",type:"text",max:255},{name:"byte_size",type:"number",onlyInt:true}]
+  const files=[{name:"path",type:"text",required:true,max:1024},{name:"description",type:"text",max:4000},{name:"folder",type:"bool"},{name:"blob",type:"file",protected:true,maxSelect:1,maxSize:20971520},{name:"original_name",type:"text",max:255},{name:"byte_size",type:"number",onlyInt:true},{name:"mime_type",type:"text",max:100},{name:"sha256",type:"text",max:64}]
   const coll=new Collection({name:"sr_data_"+a.secret().slice(0,24),type:"base",fields:common.concat(kind==="tables"?defs.map(native):files),listRule:null,viewRule:null,createRule:null,updateRule:null,deleteRule:null})
   indexes(coll,defs)
   if(kind==="buckets")coll.addIndex("idx_"+coll.name+"_path",true,"path","")
   app.save(coll)
-  const r=a.save(app,"sr_resources",{kind,slug:b.slug,label:b.name,description:String(b.description||""),owner:who,backing:coll.id,columns:defs,schema_revision:1})
+  const r=a.save(app,"sr_resources",{kind,slug:b.slug,label:b.name,description:String(b.description||""),owner:who,backing:coll.id,columns:defs,schema_revision:1,file_config:kind==="buckets"&&b.file_config?require(__hooks+"/app_sr_file_meta.js").parse(b.file_config):{}})
   if(p.kind==="key"&&!p.admin)a.grant(app,r,"key",p.id,a.ALL.filter(x=>x!=="delete_resource"))
   a.event(app,p,r,"resource_created","",{columns:defs})
   return r

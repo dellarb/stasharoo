@@ -30,7 +30,7 @@ function build(app,p,r,bucketOnly=false){
   }
  }
  if(bucketOnly)return {entries}
- const manifest={format:"stasharoo-resource",version:1,kind,name:r.getString("label"),description:r.getString("description"),columns:defs,records}
+ const manifest={format:"stasharoo-resource",version:1,kind,name:r.getString("label"),description:r.getString("description"),columns:defs,file_config:kind==="buckets"?a.json(r,"file_config",{}):{},records}
  entries["manifest.json"]=z.utf8(JSON.stringify(manifest))
  return {manifest,entries}
 }
@@ -64,7 +64,7 @@ function materialize(app,p,m,entries,b){
  // Full archive was validated before collection creation; native validators
  // and resource creation happen in one DB transaction. Native file cleanup
  // under rollback still requires target-runtime acceptance tests.
- const r=s.create(app,p,m.kind,{slug:b.slug,name:b.name||m.name,description:m.description||"",columns:m.columns}),c=a.backing(app,r),defs=s.columns(r),actor=p.kind+":"+p.id,maxima={}
+ const r=s.create(app,p,m.kind,{slug:b.slug,name:b.name||m.name,description:m.description||"",columns:m.columns,file_config:m.file_config}),c=a.backing(app,r),defs=s.columns(r),actor=p.kind+":"+p.id,maxima={}
  let total=0;for(const key of Object.keys(entries))total+=entries[key].length
  admin.enforceGrowth(app,total)
  function file(f){const bytes=entries[f.entry];if(bytes.length>admin.uploadLimit(app))a.fail(413,"File exceeds upload limit");return $filesystem.fileFromBytes(Array.from(bytes),f.name)}
@@ -80,7 +80,7 @@ function materialize(app,p,m,entries,b){
    }
   }else{
    row.set("path",item.path);row.set("folder",item.folder);row.set("description",String(item.description||"").slice(0,4000))
-   if(!item.folder){row.set("blob",file(item.file));row.set("original_name",item.file.name);row.set("byte_size",item.file.size)}
+   if(!item.folder){const f=file(item.file);row.set("blob",f);const m=require(__hooks+"/app_sr_file_meta.js").checked(app,r,f);for(const k of Object.keys(m))row.set(k,m[k])}
   }
   app.save(row)
  }

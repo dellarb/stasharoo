@@ -4,6 +4,7 @@ import {pb,invalidateSessionOn401} from '../../core/lib/pb'
 import {Notice,PageHeader} from '../../core/ui/Parts'
 import {PublicationPanel,Portability,ImportResource,Rollback,ApiConsole,download} from './StasharooExtras'
 import {DataGrid,type Column,type GridRow} from './StasharooGrid'
+import {BucketBrowser} from './StasharooBucket'
 type Obj=Record<string,unknown>
 type Resource={id:string;kind:string;slug:string;name:string;owner:string;description:string;permissions:string[];schema_revision:number;public_read?:boolean;public_list?:boolean;public_cache_seconds?:number;file_config?:Obj}
 type Row=GridRow
@@ -81,17 +82,10 @@ export function ResourcePage(){
   return <><PageHeader title={data.name} lead={data.slug}/>{schemaError&&<Notice tone="error">{schemaError}</Notice>}<div className="sr-line">{tabs.map(t=><button className={'btn '+(current===t?'btn-primary':'')} key={t} onClick={()=>setTab(t)}>{t}</button>)}</div>
     {current==='Data'&&<TableData base={base} resource={data} columns={columns}/>}
     {current==='Schema'&&<SchemaEditor base={base} resource={data} columns={columns} reload={loadSchema}/>}
-    {current==='Files'&&<BucketFiles base={base} resource={data}/>}
+    {current==='Files'&&<BucketBrowser base={base} permissions={data.permissions}/>}
     {current==='Access'&&<><Access base={base} resource={data}/>{data.permissions.includes('read')&&<PublicationPanel base={base} resource={data}/>}</>}
     {current==='History'&&<><History base={base}/>{kind==='tables'&&<Rollback base={base}/>}</>}
     {current==='Settings'&&<><ResourceSettings base={base} resource={data} reload={reload}/><Portability base={base} resource={data} reload={reload}/></>}</>
-}
-function BucketFiles({base,resource}:{base:string;resource:Resource}){
-  const q=useCallback(()=>api<{files:Obj[]}>(base+'/files'),[base]);const {data,error,reload,setError}=useLoad(q)
-  const [path,setPath]=useState(''),[file,setFile]=useState<File|null>(null)
-  const upload=async()=>{if(!file)return;try{const form=new FormData();form.set('path',path||file.name);form.set('file',file);await api(base+'/files','POST',form);setFile(null);setPath('');await reload()}catch(e){setError(msg(e))}}
-  const download=async(f:Obj)=>{try{const r=await fetch('/api/v1'+base+'/files/'+f.id+'/content',{headers:{Authorization:pb.authStore.token}});if(!r.ok)throw Error('Download failed');const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download=str(f.path).split('/').pop()||'file';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){setError(msg(e))}}
-  return <section className="panel sr-stack">{error&&<Notice tone="error">{error}</Notice>}{resource.permissions.includes('create')&&<div className="sr-line"><input type="file" aria-label="Upload file" onChange={e=>setFile(e.target.files?.[0]||null)}/><input placeholder="Optional folder/file path" value={path} onChange={e=>setPath(e.target.value)}/><Button disabled={!file} onClick={()=>void upload()}>Upload</Button><Button disabled={!path} onClick={()=>void api(base+'/folders','POST',{path}).then(reload).catch(e=>setError(msg(e)))}>New folder</Button></div>}{data?.files.map(f=><div className="sr-resource" key={str(f.id)}><strong>{str(f.path)}</strong><span>{f.folder?'Folder':str(f.byte_size)+' bytes · '+str(f.mime_type)}</span>{!f.folder&&f.sha256!==undefined&&<details><summary>Checksum</summary><code>{str(f.sha256)}</code></details>}{resource.permissions.includes('update')&&<Button onClick={()=>{const path=window.prompt('New logical path',str(f.path));if(path)void api(base+'/files/'+f.id,'PATCH',{path,_revision:f._revision}).then(reload).catch(e=>setError(msg(e)))}}>Move / rename</Button>}{!f.folder&&resource.permissions.includes('update')&&<label>Replace<input type="file" onChange={e=>{const next=e.target.files?.[0];if(!next)return;const form=new FormData();form.set('file',next);form.set('_revision',str(f._revision));void api(base+'/files/'+f.id+'/content','PUT',form).then(reload).catch(e=>setError(msg(e)))}}/></label>}{!f.folder&&resource.permissions.includes('control_access')&&<><Button onClick={()=>void api<{url:string}>(base+'/share-links','POST',{file_id:f.id}).then(r=>window.prompt('Copy share link (shown once)',location.origin+r.url)).catch(e=>setError(msg(e)))}>Share</Button><Button onClick={()=>void api(base+'/share-links','DELETE',{file_id:f.id}).then(reload).catch(e=>setError(msg(e)))}>Revoke link</Button></>}{!f.folder&&<Button onClick={()=>void download(f)}>Download</Button>}{resource.permissions.includes('delete')&&<Button onClick={()=>{if(window.confirm('Delete '+f.path+'?'))void api(base+'/files/'+f.id,'DELETE',{_revision:f._revision}).then(reload).catch(e=>setError(msg(e)))}}>Delete</Button>}</div>)}</section>
 }
 export function KeysPage(){
   const q=useCallback(()=>api<{keys:Key[]}>('/keys'),[]);const {data,error,reload,setError}=useLoad(q)

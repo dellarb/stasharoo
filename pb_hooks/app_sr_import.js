@@ -38,7 +38,7 @@ function normalize(r,b){
       if(key===null||key==="")continue
       const c=defs.find(x=>x.key===key)
       if(!c||c.generated||c.type==="file"||Object.prototype.hasOwnProperty.call(row,key))a.fail(422,"Invalid column mapping at row "+(i+1))
-      row[key]=b.format==="csv"?cast(c,item[raw]):item[raw]
+      row[key]=["csv","xlsx"].includes(b.format)?cast(c,["text","long_text","email","url","single_select"].includes(c.type)&&item[raw]!==null?String(item[raw]):item[raw]):item[raw]
     }
     return row
   })
@@ -56,6 +56,46 @@ function run(app,p,r,b,data){
   for(const item of data)out.push(rows.mutate(app,p,r,"create","",item,batch))
   return {batch,rows:out}
 }
+function input(e,b){
+  const format=b.format||"json";if(!["json","csv","xlsx"].includes(format))a.fail(422,"Unsupported import format")
+  const out={...b,format}
+  if(typeof out.mapping==="string"){try{out.mapping=JSON.parse(out.mapping)}catch{a.fail(422,"Invalid column mapping")}}
+  if(format==="xlsx")out.rows=require(__hooks+"/app_sr_xlsx.js").workbook(require(__hooks+"/app_sr_archive.js").upload(e),b.sheet).rows
+  if(format==="csv"&&out.csv===undefined)out.csv=require(__hooks+"/app_sr_archive.js").text(require(__hooks+"/app_sr_archive.js").upload(e,"file",2000000))
+  return out
+}
+function inspect(e){
+ return routes.response(e,()=>{
+  const p=a.principal(e),b=routes.body(e);a.provision(p,"tables")
+  const format=b.format||"json";let data
+  if(format==="xlsx")data=require(__hooks+"/app_sr_xlsx.js").workbook(require(__hooks+"/app_sr_archive.js").upload(e),b.sheet)
+  else if(format==="csv")data=parseCSV(input(e,b).csv)
+  else if(format==="json"){let values=b.rows;if(typeof values==="string")values=JSON.parse(values);if(!Array.isArray(values)||!values.length||values.length>500||values.some(v=>!v||typeof v!=="object"||Array.isArray(v)))a.fail(422,"Supply an array of row objects");data={headers:[...new Set(values.flatMap(v=>Object.keys(v)))],rows:values}}
+  else a.fail(422,"Unsupported format")
+  if(data.headers.length>100)a.fail(413,"Too many columns")
+  const infer=(k)=>{
+   const values=data.rows.map(r=>r[k]).filter(v=>v!==undefined&&v!==null&&v!=="")
+   if(!values.length)return "text"
+   if(values.every(v=>typeof v==="boolean"||v==="true"||v==="false"))return "boolean"
+   if(values.every(v=>typeof v==="number"&&Number.isSafeInteger(v)||typeof v==="string"&&/^-?(0|[1-9]\\d*)$/.test(v)&&Number.isSafeInteger(Number(v))))return "integer"
+   if(values.every(v=>typeof v==="number"&&Number.isFinite(v)||typeof v==="string"&&/^-?(0|[1-9]\\d*)\\.\\d+$/.test(v)&&Number.isFinite(Number(v))))return "decimal"
+   if(values.every(v=>typeof v==="string"&&/^\\d{4}-\\d{2}-\\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))))return "date"
+   if(values.every(v=>typeof v==="string"&&/^\\d{4}-\\d{2}-\\d{2}T/.test(v)&&Number.isFinite(Date.parse(v))))return "datetime"
+   if(values.every(v=>v&&typeof v==="object"))return "json"
+   return "text"
+  }
+  const used=new Set(),reserved=["id","created","updated","created_by","updated_by","revision","constructor","prototype"]
+  const columns=data.headers.map((header,i)=>{let key=String(header).toLowerCase().replace(/[^a-z0-9_]+/g,"_").replace(/^_+|_+$/g,"").slice(0,42);if(!/^[a-z]/.test(key)||reserved.includes(key))key="field_"+(i+1);if(used.has(key))key=key+"_"+(i+1);used.add(key);return {source:header,key,label:header,type:infer(header)}})
+  return {headers:data.headers,columns,sample:data.rows.slice(0,20),row_count:data.rows.length,sheets:data.sheets||[],sheet:data.sheet||"",warnings:data.warnings||[]}
+ })
+}
+function newTable(e){
+ return routes.write(e,(app,p,body)=>{
+  const b=input(e,body),r=s.create(app,p,"tables",{slug:b.slug,name:b.name,description:b.description,columns:b.columns})
+  const data=normalize(r,{...b,mode:"append"});run(app,p,r,{...b,mode:"append"},data)
+  return a.describe(app,p,r)
+ })
+}
 function route(e,apply){
   // Preview validates by performing the identical structured mutation inside a
   // transaction that is deliberately rolled back. File-bearing replace is
@@ -64,7 +104,7 @@ function route(e,apply){
     let result,preview=false
     try{
       e.app.runInTransaction(app=>{
-        const p=a.principal(e,app),r=routes.ref(e,app,p,"tables"),b=routes.body(e),data=normalize(r,b)
+        const p=a.principal(e,app),r=routes.ref(e,app,p,"tables"),b=input(e,routes.body(e)),data=normalize(r,b)
         if(b.mode==="replace"&&s.columns(r).some(c=>c.type==="file"))a.fail(409,"Replace with attachment columns is disabled")
         const last=a.list(app,"sr_events","resource = {:r}",{r:r.id},"-cursor",1)[0]
         const hash=$security.sha256(JSON.stringify({resource:r.id,schema:r.getInt("schema_revision"),cursor:last?last.getInt("cursor"):0,mode:b.mode,match_by:b.match_by||"",data}))
@@ -83,11 +123,10 @@ function escapeCSV(v){
   return '"'+text.replace(/"/g,'""')+'"'
 }
 function exportsRoute(e){
+  if(e.request.url.query().get("format")==="xlsx"){try{const app=e.app,p=a.principal(e),r=routes.ref(e,app,p,"tables");a.requirePerm(app,p,r,"read");const defs=s.columns(r).filter(c=>c.type!=="file"),query=require(__hooks+"/app_sr_query.js"),data=query.scan(app,r,query.querySpec(e,r,false));const output=require(__hooks+"/app_sr_xlsx.js").exportWorkbook(defs,data);return require(__hooks+"/app_sr_archive.js").send(e,output,r.getString("slug")+".xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}catch(err){return e.json(err.status||422,{error:err.status?err.message:"Workbook export failed"})}}
   return routes.response(e,()=>{
     const app=e.app,p=a.principal(e,app),r=routes.ref(e,app,p,"tables");a.requirePerm(app,p,r,"read")
-    const defs=s.columns(r).filter(c=>c.type!=="file"),records=a.list(app,a.backing(app,r).id,"id != ''",{},"id",10001)
-    if(records.length>10000)a.fail(413,"Export exceeds 10,000 rows")
-    const data=records.map(row=>rows.dataOnly(r,row)),format=e.request.url.query().get("format")||"json"
+    const query=require(__hooks+"/app_sr_query.js"),q=query.querySpec(e,r,false),defs=s.columns(r).filter(c=>c.type!=="file"&&(!q.fields||q.fields.includes(c.key))),data=query.scan(app,r,q).map(row=>Object.fromEntries(defs.map(c=>[c.key,row[c.key]]))),format=e.request.url.query().get("format")||"json"
     if(format==="json")return {columns:defs,rows:data}
     if(format!=="csv")a.fail(422,"Supported export formats: csv, json")
     // Response body is JSON here; the client downloads the CSV string as a
@@ -95,4 +134,4 @@ function exportsRoute(e){
     return {filename:r.getString("slug")+".csv",content:[defs.map(c=>escapeCSV(c.key)).join(","),...data.map(row=>defs.map(c=>escapeCSV(row[c.key])).join(","))].join("\r\n")}
   })
 }
-module.exports={parseCSV,escapeCSV,normalize,route,exportsRoute}
+module.exports={parseCSV,escapeCSV,normalize,route,exportsRoute,input,inspect,newTable}

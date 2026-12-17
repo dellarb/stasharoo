@@ -22,6 +22,7 @@ mkdir -p "$OUT"
 cp -r "$REPO/pb_hooks" "$REPO/pb_migrations" "$OUT/"
 mkdir -p "$OUT/pb_hooks/vendor/fflate"
 cp "$REPO/frontend/.archive-build/"*.js "$OUT/pb_hooks/vendor/fflate/"
+cp "$REPO/frontend/vendor/fflate/LICENSE" "$OUT/pb_hooks/vendor/fflate/"
 cp -r "$REPO/frontend/dist" "$OUT/pb_public"
 
 # Deterministic archive: same tree, same bytes.

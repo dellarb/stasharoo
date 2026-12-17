@@ -67,7 +67,8 @@ function input(e,b){
 }
 function inspect(e){
  return routes.response(e,()=>{
-  const p=a.principal(e),b=routes.body(e);a.provision(p,"tables")
+  const p=a.principal(e),b=routes.body(e)
+  const ref=routes.path(e,"ref");if(ref){const r=routes.ref(e,e.app,p,"tables"),perms=a.requirePerm(e.app,p,r,"read");if(!perms.includes("create")&&!perms.includes("update"))a.fail(403,"Import permission required")}else a.provision(p,"tables")
   const format=b.format||"json";let data
   if(format==="xlsx")data=require(__hooks+"/app_sr_xlsx.js").workbook(require(__hooks+"/app_sr_archive.js").upload(e),b.sheet)
   else if(format==="csv")data=parseCSV(input(e,b).csv)

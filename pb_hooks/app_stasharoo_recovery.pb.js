@@ -6,3 +6,5 @@ routerAdd("GET","/api/v1/tables/{ref}/exports",e=>require(__hooks+"/app_sr_impor
 
 routerAdd("POST","/api/v1/imports/inspect",e=>require(__hooks+"/app_sr_import.js").inspect(e),$apis.bodyLimit(9437184))
 routerAdd("POST","/api/v1/tables/import",e=>require(__hooks+"/app_sr_import.js").newTable(e),$apis.bodyLimit(9437184))
+
+routerAdd("POST","/api/v1/tables/{ref}/imports/inspect",e=>require(__hooks+"/app_sr_import.js").inspect(e),$apis.bodyLimit(9437184))

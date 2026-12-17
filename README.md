@@ -27,8 +27,9 @@ This produces a versioned tar.gz with manifest.json and the standard PocketBase 
 ## Tests
 
 ```sh
-cd frontend && npm ci && npm run typecheck && npm run build && cd ..
+bash scripts/package.sh
 node --test tests/app.stasharoo.test.mjs
+PB_BIN=/path/to/pocketbase RELEASE_DIR="$PWD/release" node --test tests/app.stasharoo-runtime.test.mjs
 ```
 
 The inherited core tests are present but may assume the example app; review and run against the Stasharoo configuration. No automatic CI workflow is enabled in this initial import.

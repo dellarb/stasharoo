@@ -4,6 +4,7 @@ function convert(old,next,value){
  if(old.type===next.type)return value
  if(old.type==="file"||next.type==="file")a.fail(422,"File type conversion is unsupported")
  if(value===null||value===undefined||value==="")return value
+ if(next.type==="single_select"&&old.type==="multiple_select"&&Array.isArray(value)&&value.length<=1)return value[0]||""
  if(["text","long_text","email","url","single_select"].includes(next.type)){
   if(typeof value==="string")return value
   if(typeof value==="number"||typeof value==="boolean")return String(value)

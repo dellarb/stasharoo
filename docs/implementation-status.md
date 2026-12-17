@@ -1,11 +1,43 @@
-# Development status
+# Implementation status — development build
 
-This is an initial implementation, not a verified V1 release. The agreed specification remains authoritative and is not reduced to match current code.
+The agreed [V1 specification](../stasharoo_spec.md) is the target. This repository has source implementations across the major V1 feature areas, but it is **not yet an accepted V1 release**.
 
-Implemented in source: PBB-derived roles and member feature grants, native collection provisioning, scoped keys and explicit access grants, basic typed schema creation/addition, basic row CRUD/atomic batch and unique-key upsert, optional revisions, structured single-field filter/sort/page, audit/change feed, soft resource deletion and recovery, and initial UI. Esky manifest and standalone Compose are included.
+## Source present
 
-Not verified: stock PocketBase 0.43.1 runtime startup, dynamic collection creation under transaction, security/authorization bypass tests, frontend compilation and Docker build, Esky activation and sleep/wake. Use synthetic data only.
+- PBB snapshot pinned in `PBB_BASE`; native PocketBase 0.43.1 packaging, Esky manifest and standalone Docker/Compose.
+- Native tables/buckets, scoped/global/admin key model, permissions, resource provisioning, grants, transfer and recycling.
+- CRUD, bulk, upsert, optimistic revisions, structured queries and aggregation.
+- Column add/edit/delete/reorder, preview-confirmed supported conversions.
+- Audit/change feed, structured rollback, retention and purge.
+- Private files/attachments, virtual folders, file metadata/checksum, public publication and bearer share links.
+- CSV/JSON/XLSX import/export, inspection, portable ZIP packages and cloning; vendored fflate 0.8.4 with license and disabled asynchronous worker adapter.
+- Global settings, observed storage accounting, conservative admission checks, activity.
+- UI controls for these APIs, generated OpenAPI and agent guide.
 
-Outstanding work: full schema mutation/preview, advanced querying/aggregates, full Excel/CSV/JSON imports and resource packages, comprehensive grid interaction, rollback and audit retention, bucket and attachment security/streaming/sharing, quotas, purge/reconciliation, account reassignment safeguards, full API/administration parity, and acceptance tests. This list is updated as features land.
+## Verification
 
-No external service or non-stock PocketBase binary should be introduced without an architecture decision.
+All 27 application JavaScript hooks and migrations passed ECMAScript syntax compilation in the editing environment. Isolated SHA-256, CRC32, strict schema conversion, XML entity parsing, DTD rejection and Excel-date checks passed against repository source. The full Node test and stock PocketBase integration suites are added but have not been executed here. Neither frontend TypeScript/Vite build, standalone Docker build, Esky release activation nor runtime acceptance has been verified.
+
+The environment has no Docker daemon, no PocketBase binary and no network/DNS for cloning or fetching build dependencies. No new CI run was requested or started by this implementation.
+
+## Remaining release blockers and known limitations
+
+- Run full target-runtime tests. Verify native field constructors/migrations, dynamic schema transactions, auth token parsing and rule bypass isolation, native file upload/download lifecycle, Esky wake/cron and file cleanup under failed transactions.
+- File-backed ZIP import/clone uses native PocketBase filesystem side effects in DB transactions. Reconciliation and fault injection for rollback/orphans must be completed before production use.
+- Schema conversion rejects file-column type changes and populated attachment-column removal; validate non-destructive conversion and adding constrained/generated fields to existing datasets. Full date-range constraints and safe backfill remain gaps.
+- Grid is a functional initial editor, not a complete spreadsheet UX. Column resize/order, keyboard/paste edge cases, visual validation and file-create workflow need further work. Some advanced actions use JSON editors and prompts. Full UI parity and polished file navigation/bulk uploads are not complete.
+- XLSX parser is a bounded ordinary-cell reader, not a full Excel implementation. No macro/external workbook execution. Formula caches only. Archive limits are 8 MiB compressed, 16 MiB expanded; interoperability and malicious archive tests must pass.
+- Structured query scan cap is 10,000 records; production-scale indexed querying and snapshot semantics require review. Quotas are conservative/estimated, not byte-perfect.
+- History pruning currently disables rollback for a pruned resource rather than risk restoring incomplete history. Exact audit delta storage, global admin-key user management parity, key read-use tracking, complete OpenAPI schemas, global anonymous abuse controls, richer error envelopes and full acceptance-criteria mapping still require completion or verification.
+- Public file cache headers, range/ETag semantics, MIME detection and active-content protection need real PocketBase/proxy tests. Configure proxy log redaction for share URLs. No malware scanning.
+- Do not expose this build to real data or anonymous internet users until these blockers are resolved. No hospital/clinical production data.
+
+## Build and test
+
+```sh
+bash scripts/package.sh
+node --test tests/app.stasharoo.test.mjs
+PB_BIN=/absolute/path/to/pocketbase RELEASE_DIR="$PWD/release" node --test tests/app.stasharoo-runtime.test.mjs
+bash scripts/build-esky.sh 0.0.1-dev
+docker compose build
+```

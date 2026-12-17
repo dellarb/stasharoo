@@ -1,0 +1,7 @@
+# SHARED FILE (pocketbase-base). Accepted Trivy findings
+# (.github/workflows/security.yml fails on fixable HIGH/CRITICAL). Every entry
+# needs a reason and an expiry_date; an entry without one, or past its date, is
+# a review failure, not a waiver. Findings below the threshold (e.g.
+# UNKNOWN-severity Go CVEs in the PocketBase binary) are excluded by the
+# workflow's severity setting, not by this file.
+vulnerabilities: []

@@ -1,0 +1,11 @@
+# The ONE place the PocketBase version is pinned. Everything else reads it:
+# tests/harness.mjs, scripts/fetch-pocketbase.sh, CI. The Dockerfile cannot read
+# a file in FROM, so it repeats these two values as ARG defaults; a test
+# (tests/image.e2e.test.mjs) fails when they differ. Bump here and in the
+# Dockerfile together, then run the whole suite.
+#
+# Upstream: https://ganigeorgiev.com/pocketbase/pocketbase (tags vX.Y.Z)
+# PB_IMAGE is a third-party repack of the upstream binary, pinned by digest.
+PB_VERSION=0.43.1
+PB_IMAGE=ghcr.io/muchobien/pocketbase
+PB_IMAGE_DIGEST=sha256:b3e964867b4a3656095548157157cc0df4b2cf07b691a869b2b19fe0f3baadc7

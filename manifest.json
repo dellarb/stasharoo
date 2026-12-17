@@ -1,0 +1,10 @@
+{
+  "name": "Stasharoo",
+  "version": "0.0.1-dev",
+  "pocketbase": "0.43.1",
+  "description": "API-first tables and file buckets (development)",
+  "required_variables": [
+    "PB_PUBLIC_URL",
+    "PB_ENCRYPTION_KEY"
+  ]
+}

@@ -1,0 +1,41 @@
+# Dev instance. Copy this folder to ../dev-app (outside the repo), then:
+#   cp ../repo/data.env.example data/app.env   # and fill it in (see README)
+#   docker compose up -d                       # plain `up` is enough: no .env needed
+#
+# The instance runs the locally built image (docker build -t pocketbase-base:latest .
+# in repo); rebuild to pick up hook/migration changes. To run a published image,
+# point `image:` at your registry's tag and `docker compose pull`.
+#
+# Email is REAL: there is no mail catcher in this stack. Configure the relay in
+# /_/ > Settings > Mail settings (stored, encrypted with PB_ENCRYPTION_KEY), or
+# set SMTP_* in data/app.env as a fallback (env wins when set). Without a relay,
+# invites, magic links, MFA codes and resets go nowhere (boot logs smtp=off and a
+# warning; SMTP_REQUIRED=1 refuses to start instead). Use your own
+# address for BOOTSTRAP_ADMIN_EMAIL, and sign in to /_/ with the dev superuser to
+# set mail up.
+#
+# Host wiring (ports, image tag) is literal here on purpose: Docker Compose
+# cannot interpolate ${...} from the env_file below, so values placed there
+# would be silently ignored. Edit this file if a port is already taken.
+services:
+  pocketbase:
+    image: pocketbase-base:latest
+    env_file:
+      - path: ./data/app.env
+        required: false
+    environment:
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
+    volumes:
+      - ./data:/pb_data
+    # The admin UI at /_/ is reachable wherever this port is; never expose it
+    # to the internet without a proxy that restricts /_/.
+    ports:
+      - "127.0.0.1:8095:8090"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

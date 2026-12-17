@@ -1,0 +1,12 @@
+.git
+.gitignore
+frontend/node_modules
+frontend/dist
+docs
+scripts
+pb_data
+pb-dev
+data
+*.md
+.env
+.env.*

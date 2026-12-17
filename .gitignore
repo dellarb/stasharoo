@@ -1,0 +1,35 @@
+# Dependencies / build output
+node_modules/
+frontend/dist/
+
+# PocketBase runtime — must never be committed
+pb_data/
+pb-dev/
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+
+# Editor / OS
+.DS_Store
+*.log
+.vscode/
+.idea/
+
+# Local image-tooling marker
+.registryz-name
+
+# Project-level docs that live outside the published base
+docs/implementation.md
+
+# Portable release and fetched binary
+release/
+release.tar.gz*
+.cache/

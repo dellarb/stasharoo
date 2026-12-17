@@ -1,0 +1,5 @@
+routerAdd("POST","/api/v1/tables/{ref}/rollback/preview",e=>require(__hooks+"/app_sr_recovery.js").route(e,false))
+routerAdd("POST","/api/v1/tables/{ref}/rollback",e=>require(__hooks+"/app_sr_recovery.js").route(e,true))
+routerAdd("POST","/api/v1/tables/{ref}/imports/preview",e=>require(__hooks+"/app_sr_import.js").route(e,false),$apis.bodyLimit(2097152))
+routerAdd("POST","/api/v1/tables/{ref}/imports",e=>require(__hooks+"/app_sr_import.js").route(e,true),$apis.bodyLimit(2097152))
+routerAdd("GET","/api/v1/tables/{ref}/exports",e=>require(__hooks+"/app_sr_import.js").exportsRoute(e))

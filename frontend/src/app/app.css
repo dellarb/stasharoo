@@ -69,6 +69,15 @@
 .signin-agent p:last-child{margin-bottom:0}
 .signin-agent code{font:.75rem ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--accent-tint);border-radius:4px;padding:.05rem .3rem}
 
+/* --- Full-width pages ------------------------------------------------------
+   Core frames the shell's <main class="page"> at 76rem and its core forms at
+   36–54rem. Stasharoo is a data app: tables, file lists and settings use the
+   whole screen. The app-owned CSS loads after core.css, so these win. */
+.page{max-width:none;padding:1.5rem 1.75rem 4rem}
+.settings{max-width:none}
+.settings>.panel{width:100%}
+@media (max-width:767px){.page{padding:1.25rem 1rem 6.5rem}}
+
 /* --- Layout primitives ---------------------------------------------------- */
 .sr-stack{display:flex;flex-direction:column;gap:14px}
 .sr-stack>h3,.sr-stack>h4{margin:0}
@@ -123,7 +132,6 @@
 .sr-stack>label.sr-check{flex-direction:row}
 .sr-stack>input:not([type=checkbox]):not([type=file]),.sr-stack>select,.sr-stack>textarea{width:100%}
 .sr-stack textarea{min-height:5rem}
-.sr-settings{max-width:46rem}
 .sr-danger-zone{border:1px solid var(--line);border-radius:var(--radius);padding:16px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
 .sr-danger-zone h4{margin:0}
 .sr-danger-zone p{margin:0;color:var(--ink-2);font-size:.9375rem}

@@ -87,3 +87,42 @@ test('frontend slug helpers match the server derivation',async()=>{
   assert.equal(fe.slugify(t,'table'),sl.slug(t,'table'),t);assert.equal(fe.keyify(t)||'field',sl.key(t),t)
  }
 })
+test('public landing page and agent docs need no script and link every doc URL',()=>{
+ const c=load('app_sr_contract.js'),pages=load('app_sr_pages.js',p=>p.endsWith('app_sr_contract.js')?c:{fail}),html=pages.docsHtml()
+ const d=pages.discovery()
+ // The sign-in screen is the single home page: the documentation hub is /docs.
+ assert.equal(d.docs.docs,'/docs')
+ assert.equal(d.docs.landing,undefined,'/ is the app, not a static landing page')
+ // Readable without JavaScript: no script tags or event handlers at all.
+ assert.doesNotMatch(html,/<script/i)
+ assert.doesNotMatch(html,/\son[a-z]+\s*=/i)
+ // The agent-facing links are the same URLs the docs routes serve; the hub
+ // itself is /docs, so it is not linked from inside itself.
+ for(const href of ['/SKILL.md','/openapi.json','/api/v1/openapi.json','/api/index.json','/llms.txt','/robots.txt'])
+  assert.ok(html.includes(`href="${href}"`),href)
+ // Humans get a way into the app, and the route catalogue is embedded.
+ assert.ok(html.includes('href="/tables"'),'a way into the app')
+ assert.ok(html.includes('href="/"'),'links back to the sign-in page')
+ for(const [method,path] of c.routes)assert.ok(html.includes(`/api/v1${path}`),`${method} /api/v1${path}`)
+})
+test('sign-in screen carries the agent links, so agents are not blocked by a login',()=>{
+ const signin=readFileSync(join(root,'frontend/src/app/pages/SignInNote.tsx'),'utf8')
+ const config=readFileSync(join(root,'frontend/src/app.config.ts'),'utf8')
+ // The page at "/" is the sign-in screen; its note is the app-owned SignInNote.
+ assert.match(config,/signIn:\s*signInText/)
+ for(const href of ['/SKILL.md','/openapi.json','/docs','/api/index.json','/llms.txt'])
+  assert.ok(signin.includes(`href="${href}"`),href)
+ assert.ok(signin.includes('X-Stasharoo-Key'))
+ // A plain anchor, not a router Link: the docs are served outside the app shell.
+ assert.ok(signin.includes('<a href="/SKILL.md">'))
+})
+test('machine index and llms.txt point at the same docs, no credentials',()=>{
+ const c=load('app_sr_contract.js'),pages=load('app_sr_pages.js',p=>p.endsWith('app_sr_contract.js')?c:{fail}),d=pages.discovery()
+ assert.equal(d.docs.skill,'/SKILL.md');assert.equal(d.docs.openapi,'/openapi.json')
+ assert.equal(d.auth.apiKey.header,'X-Stasharoo-Key')
+ const all=JSON.stringify(d)+pages.llmsTxt()
+ for(const url of ['/SKILL.md','/openapi.json','/api/index.json','/llms.txt','/api/v1/me'])assert.ok(all.includes(url),url)
+ // No example credentials: the index carries header names, never token values.
+ assert.doesNotMatch(all,/srk_[a-z0-9]{15}\.[a-f0-9]{64}/)
+ assert.match(pages.robotsTxt(),/Allow: \/SKILL\.md/);assert.match(pages.robotsTxt(),/Disallow: \/_/)
+})

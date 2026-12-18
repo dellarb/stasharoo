@@ -64,5 +64,15 @@ test('stock PocketBase: resource isolation, key lifecycle, history, public acces
   await api(v+'/buckets/files-test','GET',undefined,admin)
   await api(v+'/keys/'+k.id,'DELETE',undefined,admin)
   await api(v+'/tables/cost-centres/rows','GET',undefined,token,401)
+  // The home page is the app shell, not a separate landing page: `/` serves the
+  // React app, whose sign-in screen links out to these public documents.
+  const home=await fetch(base+'/');assert.equal(home.status,200)
+  const homeHtml=new TextDecoder().decode(new Uint8Array(await home.arrayBuffer()))
+  assert.match(homeHtml,/<div id="root">/);assert.ok(!homeHtml.includes('/SKILL.md'),'agent docs are linked from the sign-in note, not baked into index.html')
+  const docs=await fetch(base+'/docs');assert.equal(docs.status,200)
+  const docsHtml=new TextDecoder().decode(new Uint8Array(await docs.arrayBuffer()))
+  for(const href of ['/SKILL.md','/openapi.json','/api/index.json','/llms.txt','/robots.txt'])assert.ok(docsHtml.includes(`href="${href}"`),href)
+  assert.ok(!docsHtml.includes('<script'),'the docs hub needs no JavaScript')
+  for(const path of ['/SKILL.md','/openapi.json','/api/index.json','/llms.txt','/robots.txt']){const r=await fetch(base+path);assert.equal(r.status,200,path)}
  }finally{if(child&&child.exitCode===null){child.kill('SIGTERM');await Promise.race([new Promise(r=>child.once('exit',r)),delay(2000)])}rmSync(data,{recursive:true,force:true})}
 })

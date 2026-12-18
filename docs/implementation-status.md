@@ -13,6 +13,7 @@ The agreed [V1 specification](../stasharoo_spec.md) is the target. This reposito
 - CSV/JSON/XLSX import/export, inspection, portable ZIP packages and cloning; vendored fflate 0.8.4 with license and disabled asynchronous worker adapter.
 - Global settings, observed storage accounting, conservative admission checks, activity.
 - UI controls for these APIs, generated OpenAPI and agent guide.
+- Public, sign-in-free, JavaScript-free docs surface: a documentation hub at `/docs` with the full API route table and agent links, plus `/SKILL.md`, `/openapi.json`, `/api/v1/openapi.json`, `/api/index.json`, `/llms.txt` and `/robots.txt` (`pb_hooks/app_stasharoo_docs.pb.js`, `pb_hooks/app_sr_pages.js`). `/` is the React app: without a session it is the sign-in screen, whose note (`frontend/src/app/pages/SignInNote.tsx`) carries the same small agent links so an agent that lands there is sent on to the docs. The interactive API console is `/api-docs` inside the signed-in app.
 
 ## Verification
 

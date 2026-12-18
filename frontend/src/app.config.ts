@@ -2,11 +2,13 @@ import { Navigate } from 'react-router'
 import { createElement } from 'react'
 import { TablesPage, BucketsPage, ResourcePage, KeysPage, TrashPage, DocsPage } from './app/pages/Stasharoo'
 import { ActivityPage, AdminPage } from './app/pages/StasharooExtras'
+import { signInText } from './app/pages/SignInNote'
 import type { AppDefinition } from './core/lib/types'
 const Home=()=>createElement(Navigate,{to:'/tables',replace:true})
 export const app:AppDefinition={
-  tagline:'Tables and files, for people and agents',
-  logo:'/brand/logo.svg',
+  tagline:'Stash it. Sorted.',
+  logo:'/brand/mark-256.png',
+  signIn:signInText,
   home:Home,
   nav:[
     {to:'/tables',label:'Tables',icon:'table'},

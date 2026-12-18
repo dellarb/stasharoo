@@ -128,7 +128,7 @@ Provide Viewer (read), Editor (read/create/update/delete), and Manager (Editor p
 Independent, named application credentials, not human session tokens. A key has a designated managing human user (initially creator), plus admins who can administer it. Keys remain operational when their original creator leaves unless disabled/revoked/expired. Admins can reassign management.
 
 - Generate high-entropy secrets using a cryptographically secure RNG; store only a secure digest and a non-secret lookup ID/prefix. Show raw secret once at creation or rotation. Never store or log it in plaintext, audit deltas or URLs.
-- Use `Authorization: Bearer <key>` (or an explicitly documented API-key header if required to distinguish PBB sessions). Use an unambiguous key format; do not treat invalid keys as anonymous requests.
+- Use `X-Stasharoo-Key: <key>` to distinguish scoped Stasharoo keys from PocketBase session tokens. Use an unambiguous key format; do not treat invalid keys as anonymous requests.
 - Optional expiry; no expiry by default. Enable/disable, revoke/delete, rotate. Rotation keeps identity/grants and immediately invalidates the previous secret for new requests. Retain non-secret actor identity for history. Last-used timestamp may be coalesced to avoid a write on every read.
 - No IP restrictions, scheduled rotation or per-key quotas in V1. Safe global abuse controls remain necessary.
 
@@ -299,7 +299,7 @@ Versioned, predictable REST JSON API for data/schema/administration, multipart f
 
 ```bash
 curl -X POST "$STASHAROO_URL/api/v1/tables" \
-  -H "Authorization: Bearer $STASHAROO_KEY" \
+  -H "X-Stasharoo-Key: $STASHAROO_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"slug":"cost-centres","name":"Hospital Cost Centres","columns":[
     {"key":"code","label":"Cost centre code","type":"text","required":true,"unique":true},
@@ -310,14 +310,14 @@ curl -X POST "$STASHAROO_URL/api/v1/tables" \
 
 ```bash
 curl -X POST "$STASHAROO_URL/api/v1/tables/cost-centres/rows/upsert" \
-  -H "Authorization: Bearer $STASHAROO_KEY" \
+  -H "X-Stasharoo-Key: $STASHAROO_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"match_by":"code","rows":[{"code":"4100","department":"Security","manager_email":"manager@example.com"}]}'
 ```
 
 ```bash
 curl "$STASHAROO_URL/api/v1/tables/cost-centres/rows?filter=code.eq.4100" \
-  -H "Authorization: Bearer $GATEMATE_READ_KEY"
+  -H "X-Stasharoo-Key: $GATEMATE_READ_KEY"
 ```
 
 Examples use fictional data. The Gatemate key needs only read on this table; the provisioning key needs tables.create and sufficient resource grants. Ordinary keys cannot mint the Gatemate key; a human with appropriate authority or an admin key must issue it.

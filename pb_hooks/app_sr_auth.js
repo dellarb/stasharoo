@@ -12,7 +12,7 @@ function save(app,c,values,r){r=r||new Record(app.findCollectionByNameOrId(c));f
 function permissions(v){if(!Array.isArray(v)||v.some(x=>!ALL.includes(x)))fail(422,"Unknown permission");return [...new Set(v)]}
 function secret(){return $security.randomStringWithAlphabet(64,"0123456789abcdef")}
 function principal(e,app=e.app){
-  const header=String(e.request.header.get("Authorization")||"")
+  const header=String(e.request.header.get("X-Stasharoo-Key")||e.request.header.get("Authorization")||"")
   const token=header.replace(/^Bearer\s+/i,"")
   if(token.startsWith("srk_")){
     const match=/^srk_([a-z0-9]{15})\.([a-f0-9]{64})$/.exec(token)

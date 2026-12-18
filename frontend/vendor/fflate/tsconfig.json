@@ -9,7 +9,7 @@
     ],
     "skipLibCheck": true,
     "noCheck": true,
-    "outDir": "../../.archive-build",
+    "outDir": ".archive-build",
     "declaration": false
   },
   "files": [

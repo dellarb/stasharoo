@@ -52,7 +52,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 # App code — read-only in the image. Schema changes ship as migrations by
 # rebuilding, never by editing the running container.
 COPY pb_hooks/ /pb_hooks/
-COPY --from=frontend /src/.archive-build/ /pb_hooks/vendor/fflate/
+COPY --from=frontend /src/vendor/fflate/.archive-build/ /pb_hooks/vendor/fflate/
 COPY frontend/vendor/fflate/LICENSE /pb_hooks/vendor/fflate/LICENSE
 COPY pb_migrations/ /pb_migrations/
 COPY --from=frontend /src/dist/ /pb_public/

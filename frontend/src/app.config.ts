@@ -12,7 +12,7 @@ export const app:AppDefinition={
   home:Home,
   nav:[
     {to:'/tables',label:'Tables',icon:'table'},
-    {to:'/buckets',label:'Buckets',icon:'grid'},
+    {to:'/buckets',label:'Files',icon:'grid'},
     {to:'/keys',label:'API keys',icon:'key'},
     {to:'/activity',label:'Activity',icon:'clock'},
     {to:'/storage-settings',label:'Storage & retention',icon:'settings',minRole:'admin'},

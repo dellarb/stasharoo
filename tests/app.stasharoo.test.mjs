@@ -54,11 +54,12 @@ test('API contract has unique operation IDs and no credential examples',()=>{
  const c=load('app_sr_contract.js'),spec=c.contract()
  const ids=Object.values(spec.paths).flatMap(p=>Object.values(p).map(o=>o.operationId))
  assert.equal(new Set(ids).size,ids.length)
- assert.match(c.skill(),/Authorization: Bearer <key>/)
+ assert.match(c.skill(),/X-Stasharoo-Key/)
+ assert.deepEqual(c.contract().components.securitySchemes.apiKey,{type:'apiKey',in:'header',name:'X-Stasharoo-Key'})
  assert.ok(spec.paths['/api/v1/tables/{ref}/rows/upsert'].post)
 })
 test('ZIP and XLSX roundtrip using compiled pinned vendor',()=>{
- const require=createRequire(import.meta.url),vendor=require(join(root,'frontend/.archive-build/index.js'))
+ const require=createRequire(import.meta.url),vendor=require(join(root,'frontend/vendor/fflate/.archive-build/index.js'))
  const z=load('app_sr_archive.js',p=>p.includes('vendor')?vendor:{fail})
  const encoded=z.encode({'folder/a.txt':Buffer.from('hello')})
  assert.equal(Buffer.from(z.decode(encoded)['folder/a.txt']).toString(),'hello')
@@ -66,4 +67,23 @@ test('ZIP and XLSX roundtrip using compiled pinned vendor',()=>{
  const workbook=x.exportWorkbook([{key:'code'},{key:'value'},{key:'flag'}],[{code:'0042',value:3.5,flag:true}])
  const parsed=x.workbook(workbook)
  assert.deepEqual(parsed.rows,[{code:'0042',value:3.5,flag:true}])
+})
+test('slug and column key derivation',async()=>{
+ const sl=load('app_sr_slug.js')
+ const cases=[['Cost centres','cost-centres'],['  Café Münü!! ','cafe-munu'],['2024 Sales','t-2024-sales'],['New','table'],['schema','table'],['!!!','table'],['abcdefghijklmno','abcdefghijklmno-1'],['A'.repeat(100),'a'.repeat(64)]]
+ for(const [input,expected] of cases)assert.equal(sl.slug(input,'table'),expected,input)
+ assert.equal(sl.slug('Sales',  'table',x=>['sales','sales-2'].includes(x)),'sales-3')
+ assert.match(sl.slug('x'.repeat(70),'table',x=>x==='x'.repeat(64)),/^x+-2$/)
+ const keys=[['Unit price','unit_price'],['2nd Qty','f_2nd_qty'],['ID','field_id'],['Created','field_created'],['',  'field'],['日本語','field'],['Name','name']]
+ for(const [input,expected] of keys)assert.equal(sl.key(input),expected,input)
+ assert.equal(sl.key('Name',k=>['name','name_2'].includes(k)),'name_3')
+ assert.match(sl.key('Name '.repeat(20)),/^[a-z][a-z0-9_]{0,47}$/)
+ // every output must satisfy the validators used by create() and parse()
+ for(const t of ['A b','9 lives','__x__','Ünï','new','by-id','id','x'.repeat(200)]){assert.match(sl.slug(t,'table'),/^[a-z][a-z0-9-]{1,63}$/);assert.match(sl.key(t),/^[a-z][a-z0-9_]{0,47}$/)}
+})
+test('frontend slug helpers match the server derivation',async()=>{
+ const sl=load('app_sr_slug.js'),fe=await import(join(root,'frontend/src/app/pages/slug.ts'))
+ for(const t of ['Cost centres','  Café Münü!! ','2024 Sales','New','schema','id','Created','Unit price','x'.repeat(100),'abcdefghijklmno']){
+  assert.equal(fe.slugify(t,'table'),sl.slug(t,'table'),t);assert.equal(fe.keyify(t)||'field',sl.key(t),t)
+ }
 })

@@ -64,7 +64,7 @@ function materialize(app,p,m,entries,b){
  // Full archive was validated before collection creation; native validators
  // and resource creation happen in one DB transaction. Native file cleanup
  // under rollback still requires target-runtime acceptance tests.
- const r=s.create(app,p,m.kind,{slug:b.slug,name:b.name||m.name,description:m.description||"",columns:m.columns,file_config:m.file_config}),c=a.backing(app,r),defs=s.columns(r),actor=p.kind+":"+p.id,maxima={}
+ const r=s.create(app,p,m.kind,{slug:b.slug||undefined,name:b.name||m.name,description:m.description||"",columns:m.columns,file_config:m.file_config}),c=a.backing(app,r),defs=s.columns(r),actor=p.kind+":"+p.id,maxima={}
  let total=0;for(const key of Object.keys(entries))total+=entries[key].length
  admin.enforceGrowth(app,total)
  function file(f){const bytes=entries[f.entry];if(bytes.length>admin.uploadLimit(app))a.fail(413,"File exceeds upload limit");return $filesystem.fileFromBytes(Array.from(bytes),f.name)}
@@ -92,7 +92,7 @@ function route(e,op){
  if(op==="export"||op==="bucketZip"){
   try{let payload,name;e.app.runInTransaction(app=>{const p=a.principal(e,app),r=rt.ref(e,app,p,op==="bucketZip"?"buckets":rt.kind(e));payload=z.encode(build(app,p,r,op==="bucketZip").entries);name=r.getString("slug")+".zip"});return z.send(e,payload,name)}catch(err){return error(e,err)}
  }
- if(op==="clone")return rt.write(e,(app,p,b)=>{const source=rt.ref(e,app,p),pack=build(app,p,source);unpack(pack.entries);return materialize(app,p,pack.manifest,pack.entries,b)})
+ if(op==="clone")return rt.write(e,(app,p,b)=>{const source=rt.ref(e,app,p),pack=build(app,p,source);unpack(pack.entries);if(!b.slug&&!b.name)b=Object.assign({},b,{name:source.getString("label")+" copy"});return materialize(app,p,pack.manifest,pack.entries,b)})
  return rt.write(e,(app,p,b)=>{const entries=z.decode(z.upload(e)),m=unpack(entries);return materialize(app,p,m,entries,b)})
 }
 module.exports={build,unpack,materialize,route}

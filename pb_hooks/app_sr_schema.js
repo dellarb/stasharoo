@@ -1,4 +1,5 @@
 const a=require(__hooks+"/app_sr_auth.js")
+const sl=require(__hooks+"/app_sr_slug.js")
 const reserved=["id","created","updated","_revision","created_by","updated_by","revision","constructor","prototype","__proto__"]
 const types={text:"text",long_text:"text",integer:"number",decimal:"number",boolean:"bool",date:"date",datetime:"date",email:"email",url:"url",single_select:"select",multiple_select:"select",json:"json",file:"file"}
 function columns(r){return a.json(r,"columns",[])}
@@ -28,12 +29,13 @@ function indexes(c,defs){
 }
 function create(app,p,kind,b){
   a.provision(p,kind)
+  if(b.slug===undefined||b.slug===null||b.slug==="")b=Object.assign({},b,{slug:typeof b.name==="string"?sl.slug(b.name,kind==="buckets"?"bucket":"table",x=>!!a.first(app,"sr_resources","kind = {:k} && slug = {:s}",{k:kind,s:x})):""})
   if(typeof b.slug!=="string"||!/^[a-z][a-z0-9-]{1,63}$/.test(b.slug)||/^[a-z0-9]{15}$/.test(b.slug)||["by-id","new","bulk","schema"].includes(b.slug))a.fail(422,"Invalid slug")
   if(typeof b.name!=="string"||!b.name.trim()||b.name.length>200)a.fail(422,"Invalid resource name")
   if(a.first(app,"sr_resources","kind = {:k} && slug = {:s}",{k:kind,s:b.slug}))a.fail(409,"Slug already in use")
   const who=a.owner(app,p.admin&&b.owner?b.owner:p.manager)
   require(__hooks+"/app_sr_admin.js").enforceCreate(app,kind,who)
-  const defs=kind==="tables"?(b.columns||[]).map(c=>parse(c)):[]
+  const taken=new Set(),defs=kind==="tables"?(b.columns||[]).map(c=>{if(c&&typeof c==="object"&&(c.key===undefined||c.key===null||c.key==="")){c=Object.assign({},c,{key:sl.key(c.label,k=>taken.has(k))})}const d=parse(c);taken.add(d.key);return d}):[]
   if(defs.length>100||new Set(defs.map(x=>x.key)).size!==defs.length)a.fail(422,"Invalid or duplicate columns")
   const common=[{name:"created",type:"autodate",onCreate:true},{name:"updated",type:"autodate",onCreate:true,onUpdate:true},{name:"revision",type:"number",onlyInt:true},{name:"created_by",type:"text",max:64},{name:"updated_by",type:"text",max:64}]
   const files=[{name:"path",type:"text",required:true,max:1024},{name:"description",type:"text",max:4000},{name:"folder",type:"bool"},{name:"blob",type:"file",protected:true,maxSelect:1,maxSize:20971520},{name:"original_name",type:"text",max:255},{name:"byte_size",type:"number",onlyInt:true},{name:"mime_type",type:"text",max:100},{name:"sha256",type:"text",max:64}]
@@ -48,7 +50,9 @@ function create(app,p,kind,b){
 }
 function add(app,p,r,b){
   a.requirePerm(app,p,r,"manage_structure")
-  const defs=columns(r),d=parse(b)
+  const defs=columns(r),retired=k=>!!a.first(app,"sr_counters","counter_key = {:k}",{k:"retired:"+r.id+":"+k})
+  if(b&&typeof b==="object"&&(b.key===undefined||b.key===null||b.key===""))b=Object.assign({},b,{key:sl.key(b.label,k=>retired(k)||defs.some(x=>x.key===k))})
+  const d=parse(b)
   if(a.first(app,"sr_counters","counter_key = {:k}",{k:"retired:"+r.id+":"+d.key})||defs.length>=100||defs.some(x=>x.key===d.key))a.fail(409,"Duplicate or too many columns")
   // Required/generated/default changes on populated tables need a validated backfill.
   const c=a.backing(app,r)

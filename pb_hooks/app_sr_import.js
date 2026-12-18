@@ -86,14 +86,14 @@ function inspect(e){
    if(values.every(v=>v&&typeof v==="object"))return "json"
    return "text"
   }
-  const used=new Set(),reserved=["id","created","updated","created_by","updated_by","revision","constructor","prototype"]
-  const columns=data.headers.map((header,i)=>{let key=String(header).toLowerCase().replace(/[^a-z0-9_]+/g,"_").replace(/^_+|_+$/g,"").slice(0,42);if(!/^[a-z]/.test(key)||reserved.includes(key))key="field_"+(i+1);if(used.has(key))key=key+"_"+(i+1);used.add(key);return {source:header,key,label:header,type:infer(header)}})
+  const used=new Set()
+  const columns=data.headers.map((header,i)=>{let key=require(__hooks+"/app_sr_slug.js").key(header,k=>used.has(k));used.add(key);return {source:header,key,label:header,type:infer(header)}})
   return {headers:data.headers,columns,sample:data.rows.slice(0,20),row_count:data.rows.length,sheets:data.sheets||[],sheet:data.sheet||"",warnings:data.warnings||[]}
  })
 }
 function newTable(e){
  return routes.write(e,(app,p,body)=>{
-  const b=input(e,body),r=s.create(app,p,"tables",{slug:b.slug,name:b.name,description:b.description,columns:b.columns})
+  const b=input(e,body),r=s.create(app,p,"tables",{slug:b.slug||undefined,name:b.name,description:b.description,columns:b.columns})
   const data=normalize(r,{...b,mode:"append"});run(app,p,r,{...b,mode:"append"},data)
   return a.describe(app,p,r)
  })

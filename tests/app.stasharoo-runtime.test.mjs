@@ -15,7 +15,7 @@ test('stock PocketBase: resource isolation, key lifecycle, history, public acces
  const dirs=['--dir='+data,'--hooksDir='+join(release,'pb_hooks'),'--migrationsDir='+join(release,'pb_migrations'),'--publicDir='+join(release,'pb_public'),'--encryptionEnv=PB_ENCRYPTION_KEY']
  let child,log=''
  async function api(path,method='GET',body,token,expected=200){
-  const h={...(token?{Authorization:token}:{}),...(body!==undefined&&!(body instanceof FormData)?{'Content-Type':'application/json'}:{})}
+  const h={...(token?token.startsWith('srk_')?{'X-Stasharoo-Key':token}:{Authorization:token}:{}),...(body!==undefined&&!(body instanceof FormData)?{'Content-Type':'application/json'}:{})}
   const r=await fetch(base+path,{method,headers:h,body:body instanceof FormData?body:body===undefined?undefined:JSON.stringify(body)})
   const contentType=r.headers.get('content-type')||'';const result=contentType.includes('json')?await r.json():new Uint8Array(await r.arrayBuffer())
   assert.equal(r.status,expected,method+' '+path+' '+(contentType.includes('json')?JSON.stringify(result):'binary')+'\n'+log.slice(-2000))
@@ -27,10 +27,17 @@ test('stock PocketBase: resource isolation, key lifecycle, history, public acces
   let ready=false;for(let i=0;i<100;i++){try{if((await fetch(base+'/api/health')).ok){ready=true;break}}catch{}await delay(200)}assert.ok(ready,log)
   const login=await api('/api/collections/users/auth-with-password','POST',{identity:'admin@example.com',password:'admin-password-test'});const admin=login.token
   const v='/api/v1',table=await api(v+'/tables','POST',{slug:'cost-centres',name:'Cost centres',columns:[{key:'code',type:'text',unique:true,required:true},{key:'name',type:'text'}]},admin)
+  const auto=await api(v+'/tables','POST',{name:'Cost centres',columns:[{label:'Unit price',type:'decimal'},{label:'Unit price',type:'decimal'},{label:'ID',type:'text'}]},admin)
+  assert.equal(auto.slug,'cost-centres-2');assert.deepEqual((await api(v+'/tables/cost-centres-2/schema',undefined,undefined,admin)).columns.map(c=>c.key),['unit_price','unit_price_2','field_id'])
+  const added=await api(v+'/tables/cost-centres-2/columns','POST',{label:'Unit price',type:'decimal'},admin,200);assert.equal(added.key,'unit_price_3')
+  assert.equal((await api(v+'/buckets','POST',{name:'2024 Receipts'},admin)).slug,'b-2024-receipts')
+  await api(v+'/tables','POST',{slug:'cost-centres',name:'Dup'},admin,409)
+  await api(v+'/tables','POST',{slug:'Bad Slug',name:'x'},admin,422)
   const row=await api(v+'/tables/cost-centres/rows','POST',{code:'0042',name:'Synthetic'},admin)
   const k=await api(v+'/keys','POST',{name:'reader'},admin)
+  assert.match(k.token,/^srk_[a-z0-9]{15}\.[a-f0-9]{64}$/,'created scoped key has the documented token format')
   await api(v+'/tables/cost-centres/access/key/'+k.id,'PUT',{permissions:['read']},admin)
-  const token='Bearer '+k.token
+  const token=k.token
   const list=await api(v+'/tables/cost-centres/rows','GET',undefined,token);assert.equal(list.rows[0].code,'0042')
   await api(v+'/tables/cost-centres/rows','POST',{code:'other'},token,403)
   await api(v+'/tables/cost-centres/rows/'+row.id,'PATCH',{name:'Changed',_revision:row._revision},admin)
@@ -42,6 +49,7 @@ test('stock PocketBase: resource isolation, key lifecycle, history, public acces
   await api(v+'/tables/cost-centres/exports?format=xlsx','GET',undefined,admin)
   const pack=await api(v+'/tables/cost-centres/package','GET',undefined,admin);assert.ok(pack.length>22)
   const cloned=await api(v+'/tables/cost-centres/clone','POST',{slug:'copy-centres'},admin);assert.notEqual(cloned.id,table.id)
+  const autoClone=await api(v+'/tables/cost-centres/clone','POST',{},admin);assert.equal(autoClone.slug,'cost-centres-copy')
   await api(v+'/tables/copy-centres','GET',undefined,token,404)
   const b=await api(v+'/buckets','POST',{slug:'files-test',name:'Files'},admin)
   const f=new FormData();f.set('path','sample.txt');f.set('file',new Blob(['hello']),'sample.txt')

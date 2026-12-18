@@ -1,9 +1,9 @@
 import {useCallback,useEffect,useState} from 'react'
-import {Link,useParams,useNavigate} from 'react-router'
+import {Link,useParams,useNavigate,useSearchParams} from 'react-router'
 import {useSession} from '../../core/lib/session'
 import {pb,invalidateSessionOn401} from '../../core/lib/pb'
 import {Notice,PageHeader} from '../../core/ui/Parts'
-import {PublicationPanel,Portability,ImportResource,Rollback,ApiConsole,download} from './StasharooExtras'
+import {PublicationPanel,Portability,ImportWizard,Rollback,ApiConsole,download} from './StasharooExtras'
 import {DataGrid,type Column,type GridRow} from './StasharooGrid'
 import {BucketBrowser} from './StasharooBucket'
 import {SchemaForm,KeyManager,PermissionPicker} from './StasharooForms'
@@ -35,16 +35,20 @@ function Button({children,onClick,disabled=false}:{children:React.ReactNode;onCl
 function ListPage({kind}:{kind:'tables'|'buckets'}){
   const query=useCallback(()=>api<{resources:Resource[]}>('/'+kind),[kind])
   const {data,error,reload,setError}=useLoad(query)
+  const navigate=useNavigate()
   const [actor,setActor]=useState<Actor|null>(null),[name,setName]=useState(''),[search,setSearch]=useState(''),[sort,setSort]=useState('name')
+  const [creating,setCreating]=useState(false),[busy,setBusy]=useState(false),[importOpen,setImportOpen]=useState(false)
   useEffect(()=>{void api<Actor>('/me').then(setActor).catch(e=>setError(msg(e)))},[setError])
   const id=useAutoId(name,n=>slugify(n,kind==='tables'?'table':'bucket',x=>!!data?.resources.some(r=>r.slug===x)))
   const taken=!!data?.resources.some(r=>r.slug===id.value),valid=/^[a-z][a-z0-9-]{1,63}$/.test(id.value)
-  const create=async()=>{try{await api('/'+kind,'POST',{name:name.trim(),slug:id.value,columns:[]});setName('');id.reset();await reload()}catch(e){setError(msg(e))}}
+  const canCreate=!!actor&&(actor.admin||actor.provision.includes(kind+'.create'))
+  const noun=kind==='tables'?'table':'bucket'
+  const create=async()=>{if(busy)return;setBusy(true);try{const r=await api<Resource>('/'+kind,'POST',{name:name.trim(),slug:id.value,columns:[]});setName('');id.reset();setCreating(false);navigate('/resources/'+kind+'/'+r.slug+'?tab=Settings')}catch(e){setError(msg(e))}finally{setBusy(false)}}
   return <><PageHeader title={kind==='tables'?'Tables':'Buckets'} lead="Your owned and shared resources."/>
     {error&&<Notice tone="error">{error}</Notice>}
-    {actor&&(actor.admin||actor.provision.includes(kind+'.create'))&&<section className="panel sr-stack"><h3>New {kind==='tables'?'table':'bucket'}</h3><form className="sr-stack" onSubmit={e=>{e.preventDefault();void create()}}><div className="sr-line"><input className="sr-grow sr-primary" style={{fontSize:'1.0625rem',fontWeight:600,minHeight:'3rem'}} aria-label="Name" placeholder={kind==='tables'?'Table name, e.g. Cost centres':'Bucket name, e.g. Contracts'} required value={name} onChange={e=>setName(e.target.value)}/><button className="btn btn-primary" disabled={!name.trim()||!valid||taken}>Create {kind==='tables'?'table':'bucket'}</button></div><AutoId label="URL name" hint="Used in links and the API. Permanent once created." value={id.value} custom={id.custom} onChange={id.set} onReset={id.reset} pattern="[a-z][a-z0-9-]{1,63}" invalid={id.value&&taken?'Already in use. Edit it to continue.':id.value&&!valid?'Use lowercase letters, numbers and hyphens, starting with a letter.':''}/></form></section>}
-    {actor&&(actor.admin||actor.provision.includes(kind+'.create'))&&<ImportResource kind={kind} reload={reload}/>}
-    <div className="sr-toolbar" style={{marginBottom:12}}><div className="sr-toolbar-group" style={{flex:'1 1 20rem'}}><input type="search" className="sr-grow" aria-label="Search" placeholder={'Search '+kind} value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Sort resources" value={sort} onChange={e=>setSort(e.target.value)}><option value="name">Sort: Name</option><option value="slug">Sort: URL name</option></select></div></div>
+    {creating&&canCreate&&<section className="panel sr-stack"><h3>New {noun}</h3><form className="sr-stack" onSubmit={e=>{e.preventDefault();void create()}}><div className="sr-line"><input className="sr-grow sr-primary" style={{fontSize:'1.0625rem',fontWeight:600,minHeight:'3rem'}} aria-label="Name" placeholder={kind==='tables'?'Table name, e.g. Cost centres':'Bucket name, e.g. Contracts'} required value={name} onChange={e=>setName(e.target.value)}/><button className="btn btn-primary" disabled={busy||!name.trim()||!valid||taken}>Create {noun}</button><button type="button" className="btn" onClick={()=>{setCreating(false);setName('');id.reset()}}>Cancel</button></div><AutoId label="URL name" hint="Used in links and the API. Permanent once created." value={id.value} custom={id.custom} onChange={id.set} onReset={id.reset} pattern="[a-z][a-z0-9-]{1,63}" invalid={id.value&&taken?'Already in use. Edit it to continue.':id.value&&!valid?'Use lowercase letters, numbers and hyphens, starting with a letter.':''}/></form></section>}
+    {importOpen&&canCreate&&<section className="panel sr-stack"><div className="sr-toolbar"><h3 style={{margin:0}}>Import a new {noun} from a file</h3><button type="button" className="btn" onClick={()=>setImportOpen(false)}>Close</button></div><ImportWizard kind={kind} reload={reload} onDone={r=>navigate('/resources/'+kind+'/'+r.slug+'?tab=Settings')}/></section>}
+    <div className="sr-toolbar" style={{marginBottom:12}}><div className="sr-toolbar-group" style={{flex:'1 1 20rem'}}><input type="search" className="sr-grow" aria-label="Search" placeholder={'Search '+kind} value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Sort resources" value={sort} onChange={e=>setSort(e.target.value)}><option value="name">Sort: Name</option><option value="slug">Sort: URL name</option></select></div>{canCreate&&<div className="sr-toolbar-group is-end"><button type="button" className="btn" aria-expanded={importOpen} onClick={()=>{setImportOpen(v=>!v);setCreating(false)}}>Import</button><button type="button" className="btn btn-primary" aria-expanded={creating} onClick={()=>{setCreating(v=>!v);setImportOpen(false)}}>New {noun}</button></div>}</div>
     {!data?<p className="muted">Loading…</p>:(()=>{const list=data.resources.filter(r=>(r.name+' '+r.slug).toLowerCase().includes(search.toLowerCase())).sort((a,b)=>(sort==='slug'?a.slug:a.name).localeCompare(sort==='slug'?b.slug:b.name));return list.length?<div className="sr-list">{list.map(r=><Link className="sr-resource" key={r.id} to={'/resources/'+kind+'/'+r.slug}><span className="sr-resource-icon">{kind==='tables'?<TableIcon/>:<BucketIcon/>}</span><span className="sr-resource-name"><strong>{r.name}</strong><span>{r.slug}</span></span><span className="sr-resource-meta">{r.permissions.map(p=><span className="sr-pill" key={p}>{p.replaceAll('_',' ')}</span>)}</span></Link>)}</div>:<p className="sr-empty">{data.resources.length?'Nothing matches this search.':'No '+kind+' yet.'}</p>})()}
   </>
 }
@@ -82,7 +86,8 @@ export function ResourcePage(){const {kind,ref}=useParams();return <ResourceDeta
 function ResourceDetail(){
   const {kind,ref}=useParams(),base='/'+kind+'/'+ref
   const q=useCallback(()=>api<Resource>(base),[base]);const {data,error,reload}=useLoad(q)
-  const [columns,setColumns]=useState<Column[]>([]),[tab,setTab]=useState(''),[schemaError,setSchemaError]=useState('')
+  const [params]=useSearchParams()
+  const [columns,setColumns]=useState<Column[]>([]),[tab,setTab]=useState(()=>params.get('tab')||''),[schemaError,setSchemaError]=useState('')
   const loadSchema=useCallback(async()=>{if(kind==='tables'&&data?.permissions.includes('read'))try{setColumns((await api<{columns:Column[]}>(base+'/schema')).columns)}catch(e){setSchemaError(msg(e))}},[base,kind,data])
   useEffect(()=>{void loadSchema()},[loadSchema])
   if(error)return <section className="panel"><Notice tone="error">{error}</Notice></section>

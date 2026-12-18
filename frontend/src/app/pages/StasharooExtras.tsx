@@ -29,7 +29,8 @@ export function PublicationPanel({base,resource}:{base:string;resource:Resource}
 type ImportColumn={source:string;key:string;label:string;type:string;included:boolean}
 type ImportInspection={headers:string[];columns:Omit<ImportColumn,'included'>[];sample:Obj[];row_count:number;sheets:string[];sheet:string;warnings:string[]}
 const importTypes=['text','long_text','integer','decimal','boolean','date','datetime','email','url','single_select','multiple_select','json']
-function ImportWizard({base,kind,reload}:{base?:string;kind:string;reload:()=>Promise<void>}){
+const kindOf=(name?:string)=>/bucket/i.test(name||'')?'buckets':'tables'
+export function ImportWizard({base,kind,reload,onDone}:{base?:string;kind:string;reload:()=>Promise<void>;onDone?:(resource:{id:string;slug:string;kind:string})=>void}){
  const [file,setFile]=useState<File|null>(null),[format,setFormat]=useState(kind==='buckets'?'zip':'csv'),[name,setName]=useState(''),[mode,setMode]=useState('append'),[match,setMatch]=useState(''),[sheet,setSheet]=useState(''),[inspection,setInspection]=useState<ImportInspection|null>(null),[mapping,setMapping]=useState<ImportColumn[]>([]),[schema,setSchema]=useState<{key:string;label:string;type:string;unique:boolean;generated?:string}[]>([]),[preview,setPreview]=useState<Obj|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('')
  const existing=!!base
  const title=name||(file?file.name.replace(/\.[^.]+$/,''):''),id=useAutoId(title,n=>slugify(n,kind==='tables'?'table':'bucket')),slug=id.value
@@ -52,7 +53,7 @@ function ImportWizard({base,kind,reload}:{base?:string;kind:string;reload:()=>Pr
  async function run(action:'inspect'|'preview'|'commit'){
   if(busy)return;setBusy(true);setError('');setSuccess('')
   try{
-   if(format==='zip'){if(action!=='commit')return;if(!await ask({title:'Import this package?',body:'A new private resource is created from it.',confirm:'Import'}))return;await json('/packages/import','POST',await payload());setSuccess('Private resource imported.');await reload();return}
+   if(format==='zip'){if(action!=='commit')return;if(!await ask({title:'Import this package?',body:'A new private resource is created from it.',confirm:'Import'}))return;const created=await json<{id:string;slug:string;kind?:string}>('/packages/import','POST',await payload());setSuccess('Private resource imported.');await reload();if(created?.slug&&onDone){onDone({...created,kind:created.kind||kindOf(file?.name)});return}return}
    if(action==='inspect'){
     const r=await json<ImportInspection>(existing?base+'/imports/inspect':'/imports/inspect','POST',await payload());setInspection(r);setPreview(null)
     const suggested=r.columns.map(c=>{const target=schema.find(t=>!t.generated&&t.type!=='file'&&(t.key===c.source||t.key===c.key||t.label===c.source));return existing?{...c,key:target?.key||'',included:!!target}:{...c,included:true}})

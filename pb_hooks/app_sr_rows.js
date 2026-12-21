@@ -46,7 +46,8 @@ function mutate(app,p,r,op,id,b,batch="",restore=false){
   app.save(row)
   const after=dataOnly(r,row),delta={}
   for(const d of defs){if(d.type==="file")continue;const old=before&&before[d.key],next=after[d.key];if(!before||!equal(old,next))delta[d.id]={key:d.key,before:old,after:next}}
-  a.event(app,p,r,op==="create"?"row_created":"row_updated",row.id,{fields:delta,before:op==="create"?null:undefined,after:op==="create"?after:undefined,revision:row.getInt("revision")},batch)
+  const ev=a.event(app,p,r,op==="create"?"row_created":"row_updated",row.id,{fields:delta,before:op==="create"?null:undefined,after:op==="create"?after:undefined,revision:row.getInt("revision")},batch)
+  require(__hooks+"/app_sr_outbound.js").emit(app,r,ev,op,row,after,delta)
   return a.effective(app,p,r).includes("read")?snapshot(r,row):{id:row.id,_revision:row.getInt("revision")}
 }
 function idRevision(app,r,id){const ev=a.list(app,"sr_events","resource = {:r} && record_id = {:i}",{r:r.id,i:id},"-cursor",1)[0];return ev?(a.json(ev,"delta",{}).revision||0):0}

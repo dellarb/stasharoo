@@ -291,6 +291,7 @@ Versioned, predictable REST JSON API for data/schema/administration, multipart f
 | `GET/POST/PATCH/DELETE /keys...` | List/create/update/revoke keys per actor authority |
 | `POST /keys/{id}/rotate` | Rotate key secret |
 | `GET/POST /inbound`, `PATCH/DELETE /inbound/{id}`, `POST /inbound/{id}/rotate` | Inbound webhook sources ([§11.3](#113-inbound-webhooks)) |
+| `GET/POST /outbound`, `PATCH/DELETE /outbound/{id}` | Outbound webhook destinations ([§11.4](#114-outbound)) |
 | `GET/PATCH /admin/settings`, `/admin/usage`, `/admin/users...` | App administration, integrate PBB |
 | `GET /openapi.json`, `/docs`, `/SKILL.md` | OpenAPI, interactive docs and agent instructions |
 
@@ -332,7 +333,16 @@ Append-only JSON capture into ordinary tables; not outbound webhooks or a workfl
 - **Capture:** JSON up to 256 KiB (413 above, 400 for invalid JSON, 401 unauthenticated and never logged, 423 paused). The response (201 `{id}`) follows commit. A bad mapping saves the payload with column defaults/empty values and a `note`; the row is still `received`. `Idempotency-Key` (≤200 printable ASCII): per source, same key and payload returns 200 with the original id, a different payload returns 409; concurrent retries create one row.
 - **Failure logging:** when on, authenticated failures (invalid JSON, oversized, key conflict, storage error) save a `failed` row with source, time and a fixed short reason; bodies, credentials and URLs are never stored. The error response carries `logged: true|false`. When off, only the HTTP error is returned. Exact retries are not failures.
 
-### 11.4 Documentation and errors
+### 11.4 Outbound
+
+Ordinary data delivery of committed row changes; not a workflow engine, transform layer or job broker. One **Outbound** page holds a destination per purpose, each with its own table, events (`row_added`, `row_updated`; never deletes) and optional field allowlist. Auth and field exposure are independent per destination.
+
+- **Events:** written inside the row's own transaction (so rolled-back writes emit nothing) for ordinary, bulk, import and inbound writes, and only on tables with an enabled destination. Envelope: `{id, type, table, row_id, revision, time, data?}`. `data` holds only the allowlisted columns as they were at that revision and is retained immutably; with no allowlist it is omitted (no full rows by default). With an allowlist, an update is emitted only when an allowlisted column changed. Event ids (`evt_…`) are stable across retries.
+- **Webhook:** `POST` JSON to an operator-set HTTPS URL, optional `Authorization: Bearer` token (stored server-side, never returned or logged). Also sends `Idempotency-Key` = event id. TLS is verified, redirects are not followed, and the host must resolve only to public addresses (checked at setup and again, pinned, at every attempt). Deliveries are asynchronous from a small persistent queue (500 per destination, then new events are dropped and counted), in order per destination; 2xx acknowledges, anything else is retried (10 s, 1 min, 5 min, 30 min; 5 attempts) before the event is discarded and a failure class (`http_503`, `timeout`, `tls`, `redirect_not_followed_302`, `blocked_endpoint`, …) is recorded on the destination with `failed_total`. Payloads are not kept in diagnostics. Delivery is at-least-once: receivers dedupe on `id`.
+- **Operations:** a minute-granular background job drains the queue, so the first delivery after a restart or a brand-new destination can take up to a minute. Operator env: `OUTBOUND_ALLOW_PRIVATE=1` (permit private addresses, e.g. an internal receiver) and `OUTBOUND_CA_FILE` (trust a private CA instead of the system store). The container image needs `curl` (egress uses it because PocketBase's HTTP client follows redirects).
+- **Access:** creating or editing a destination needs `manage_structure` and `read` on the table.
+
+### 11.5 Documentation and errors
 
 Generate OpenAPI, interactive docs, per-resource examples and a downloadable agent `SKILL.md` from a consistent contract. Generic documentation may be publicly readable, but personalised schema/examples/permission discovery must be authorised. No real credentials in examples. Skill explains discovery, authentication, grants, schema, CRUD, imports, rollback, limits, error handling and destructive confirmation; no MCP server or dedicated SDKs in V1.
 

@@ -41,7 +41,7 @@ FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25d
 # Upgrade base packages first: a pinned digest freezes that day's patch level,
 # and Alpine security fixes land between releases.
 RUN apk upgrade --no-cache \
- && apk add --no-cache ca-certificates tzdata su-exec \
+ && apk add --no-cache ca-certificates curl tzdata su-exec \
  && addgroup -g 1000 -S pocketbase \
  && adduser -u 1000 -S -G pocketbase -H -h /pb_data pocketbase
 

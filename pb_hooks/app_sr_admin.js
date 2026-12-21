@@ -33,6 +33,7 @@ function purge(app,p,r){
  // PocketBase handles native file cleanup when deleting collections. The
  // integration tests must validate filesystem/transaction failure recovery.
  app.delete(c)
+ for(const d of a.list(app,"sr_outbound","resource = {:r}",{r:r.id}))require(__hooks+"/app_sr_outbound.js").remove(app,d)
  for(const name of ["sr_grants","sr_shares","sr_events","sr_inbound"]){for(const row of a.list(app,name,"resource = {:r}",{r:r.id}))app.delete(row)}
  for(const row of a.list(app,"sr_counters","counter_key ~ {:k}",{k:r.id})){const k=row.getString("counter_key");if(k.startsWith("retired:"+r.id+":")||k.startsWith("sequence:"+r.id+":"))app.delete(row)}
  lib.audit(app,null,{id:r.id,email:""},"stasharoo_resource_purged",p.kind+":"+p.id+" "+r.getString("kind"))

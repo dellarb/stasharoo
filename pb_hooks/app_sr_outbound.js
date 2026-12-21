@@ -3,7 +3,7 @@
 const a=require(__hooks+"/app_sr_auth.js")
 const s=require(__hooks+"/app_sr_schema.js")
 const rt=require(__hooks+"/app_sr_routes.js")
-const TYPES=["row_added","row_updated"],KINDS=["webhook"]
+const TYPES=["row_added","row_updated"],KINDS=["webhook","feed"]
 const MAX_PENDING=500,MAX_ATTEMPTS=5,MAX_DATA=1048576,TICK_MS=58000,BACKOFF=[10000,60000,300000,1800000]
 const env=k=>String($os.getenv(k)||"")
 // ---- Endpoint safety -------------------------------------------------------
@@ -90,7 +90,7 @@ function emit(app,r,ev,op,row,after,delta){
     const kind=d.getString("kind")
     if(kind==="webhook"){
       if(app.countRecords("sr_outbound_items",$dbx.hashExp({dest:d.id}))>=MAX_PENDING){d.set("dropped",d.getInt("dropped")+1);d.set("last_failure",{at:evt.time,event_id:evt.id,error:"queue_full"});app.save(d);continue}
-    }else if(kind==="feed")require(__hooks+"/app_sr_outbound_feed.js").prepare(app,d)
+    }
     a.save(app,"sr_outbound_items",{dest:d.id,cursor:ev.getInt("cursor"),event_id:evt.id,payload:evt,attempts:0,next_at:0,at:Date.now()})
     if(kind==="feed")require(__hooks+"/app_sr_outbound_feed.js").trim(app,d)
   }
@@ -201,10 +201,13 @@ function manage(e,op){
       if(a.first(app,"sr_outbound","resource = {:r} && label = {:l}",{r:r.id,l:label}))a.fail(409,"A destination with this name already exists on the table")
       const v={kind:b.kind,resource:r.id,label,enabled:b.enabled!==false,events:parseEvents(b.events),fields:parseFields(r,b.fields),failed_total:0,dropped:0}
       if(b.kind==="webhook"){safeTarget(b.url);v.url=b.url;v.token=b.token===undefined?"":parseToken(b.token)}
+      else{if("url" in b||"token" in b)a.fail(422,"Only webhooks have a URL or token");v.salt=a.secret();v.pruned_to=require(__hooks+"/app_sr_outbound_feed.js").head(app)}
       const d=a.save(app,"sr_outbound",v);a.event(app,p,r,"outbound_created","",{destination:d.id,kind:d.getString("kind"),name:label})
       return info(app,d,r)
     }
-    const {d,r}=own(app,p,rt.path(e,"id"))
+    const {d,r}=own(app,p,rt.path(e,"id")),feedMod=()=>{if(d.getString("kind")!=="feed")a.fail(422,"Only poll feeds have receivers");return require(__hooks+"/app_sr_outbound_feed.js")}
+    if(op==="receiver_create"){const k=feedMod().mintKey(app,d,name(b.name));a.event(app,p,r,"outbound_receiver_added","",{destination:d.id,receiver:k.id,name:k.name});return k}
+    if(op==="receiver_revoke"){const x=feedMod().revokeKey(app,d,rt.path(e,"key"));a.event(app,p,r,"outbound_receiver_revoked","",{destination:d.id,receiver:x.id});return x}
     if(op==="delete"){
       a.event(app,p,r,"outbound_deleted","",{destination:d.id,name:d.getString("label")});remove(app,d);return {id:d.id,deleted:true}
     }
@@ -221,4 +224,4 @@ function manage(e,op){
     return info(app,d,r)
   })
 }
-module.exports={remove,manage,emit,tick,pass,safeTarget,publicIp,parseUrl,hasDest,info}
+module.exports={sweep:app=>require(__hooks+"/app_sr_outbound_feed.js").sweep(app),remove,manage,emit,tick,pass,safeTarget,publicIp,parseUrl,hasDest,info}

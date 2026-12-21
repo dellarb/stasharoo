@@ -28,14 +28,14 @@ function clearShare(app,r,id){
   const old=a.first(app,"sr_shares","resource = {:r} && target = {:t}",{r:r.id,t:id})
   if(old)app.delete(old)
 }
-function mutate(e,app,p,r,op,b){
+function mutate(e,app,p,r,op,b,upload){
   const c=a.backing(app,r),actor=p.kind+":"+p.id
   if(op==="create"||op==="folder"){
     a.requirePerm(app,p,r,"create")
     const path=canonical(b.path),folder=op==="folder";parents(app,c,path)
     if(a.first(app,c.id,"path = {:p}",{p:path}))a.fail(409,"Path already exists")
     const values={path,folder,description:String(b.description||"").slice(0,4000),revision:1,created_by:actor,updated_by:actor}
-    if(!folder){const f=e.findUploadedFiles("file");if(f.length!==1||f[0].size>require(__hooks+"/app_sr_admin.js").uploadLimit(app))a.fail(422,"Exactly one file up to 20 MiB required");require(__hooks+"/app_sr_admin.js").enforceGrowth(app,f[0].size);values.blob=f[0];Object.assign(values,meta.checked(app,r,f[0]))}
+    if(!folder){const f=upload.file;require(__hooks+"/app_sr_admin.js").enforceGrowth(app,f.size);values.blob=f;Object.assign(values,meta.checked(app,r,f,upload.sha256))}
     const row=a.save(app,c.id,values);a.event(app,p,r,folder?"folder_created":"file_created",row.id,{after:info(row)})
     return a.effective(app,p,r).includes("read")?info(row):{id:row.id,_revision:1}
   }
@@ -50,8 +50,8 @@ function mutate(e,app,p,r,op,b){
   const values={revision:old._revision+1,updated_by:actor}
   if(op==="replace"){
     if(old.folder)a.fail(422,"Cannot replace folder content")
-    const f=e.findUploadedFiles("file");if(f.length!==1||f[0].size>require(__hooks+"/app_sr_admin.js").uploadLimit(app))a.fail(422,"Exactly one file up to 20 MiB required")
-    require(__hooks+"/app_sr_admin.js").enforceGrowth(app,f[0].size);values.blob=f[0];Object.assign(values,meta.checked(app,r,f[0]));clearShare(app,r,row.id)
+    const f=upload.file
+    require(__hooks+"/app_sr_admin.js").enforceGrowth(app,f.size);values.blob=f;Object.assign(values,meta.checked(app,r,f,upload.sha256));clearShare(app,r,row.id)
   }else{
     if("description" in b)values.description=String(b.description).slice(0,4000)
     if("path" in b&&b.path!==old.path){
@@ -75,7 +75,27 @@ function mutate(e,app,p,r,op,b){
 }
 function fileRoute(e,op){
   if(op==="list"||op==="get")return routes.read(e,(app,p)=>{const r=routes.ref(e,app,p,"buckets");a.requirePerm(app,p,r,"read");return op==="list"?list(e,app,p,r):info(find(app,r,routes.path(e,"id")))})
-  return routes.write(e,(app,p,b)=>mutate(e,app,p,routes.ref(e,app,p,"buckets"),op,b))
+  const save=upload=>routes.write(e,(app,p,b)=>mutate(e,app,p,routes.ref(e,app,p,"buckets"),op,b,upload))
+  if(op!=="create"&&op!=="replace")return save()
+  // Parse and hash before opening the transaction. Recheck permissions, limits
+  // and quota inside mutate before saving the original multipart file.
+  let upload
+  try{
+    const app=e.app,p=a.principal(e,app),r=routes.ref(e,app,p,"buckets")
+    a.requirePerm(app,p,r,op==="create"?"create":"update")
+    // PocketBase wraps the replay buffer inside the route body limiter.
+    // Multipart parsing caches the form itself. Keep the limiter, skipping
+    // only the duplicate replay copy on this single-pass path.
+    const body=e.request.body,replay=body.readCloser
+    if(replay&&typeof replay.reread==="function"&&replay.readCloser)body.readCloser=replay.readCloser
+    e.request.parseMultipartForm(1048576)
+    const files=e.findUploadedFiles("file")
+    if(files.length!==1)a.fail(422,"Exactly one file required")
+    const file=files[0]
+    meta.checkSize(app,r,file)
+    upload={file,sha256:meta.digest(file)}
+  }catch(error){return routes.response(e,()=>{throw error})}
+  return save(upload)
 }
 function download(e,app,row,stored,name,cache=0){
   if(!stored||!name)a.fail(404,"File not found")

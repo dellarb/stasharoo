@@ -30,9 +30,19 @@ An optional, path-style S3 API exposes existing buckets (bucket = bucket slug, o
 off by default and uses no extra services; files written over S3, REST or the UI are the same rows.
 
 1. Enable: as an admin, `PATCH /api/v1/admin/settings {"s3_enabled":1}` (also available on the Storage page).
-   `s3_max_object_bytes` (default 20 MiB, maximum 1 GiB) caps one object; bucket `file_config.max_size` also
-   applies when set. The stored blob ceiling is 1 GiB. REST multipart uploads remain separately capped by
-   `max_upload_bytes` (default/max 20 MiB).
+   One maximum bucket file/object size applies to REST and S3: 256 MiB (268435456 bytes) by default. Bucket
+   `file_config.max_size` can lower it. Settings saved before the unified limit by an earlier release that
+   pinned `max_upload_bytes` (REST) and/or `s3_max_object_bytes` (S3) keep those values as tightening caps
+   (`0` or absent = unified limit); limits are reported in bytes in the 413/EntityTooLarge error message.
+   Set `max_file_bytes` on the Storage page or via the settings API (1 byte through 1 GiB).
+   Existing saved values, including 20 MiB, are preserved because a saved default cannot be distinguished
+   from an intentional restriction. Set a legacy field to zero to clear that restriction.
+
+   REST hashes the multipart reader with `sha256sum` and saves the original file. Ordinary S3 PUTs use
+   `cat` to stream to staging before verification. Install these tools for native throughput. Signed
+   aws-chunked requests keep their existing verification path. Use disk-backed temporary storage for
+   large uploads. Go uses `TMPDIR` for multipart files, and a RAM-backed mount counts against memory
+   limits. Allow room for temporary data and final blobs for each concurrent request.
 2. Root endpoint: set `{"s3_root_endpoint":1}` to also accept S3 requests at the site root
    (`/{bucket}/{key...}`), which restic requires because it treats the first path segment as the bucket. Only
    SigV4-authenticated requests are routed there; UI, REST, public docs and `/s3` keep working. Leave it off if

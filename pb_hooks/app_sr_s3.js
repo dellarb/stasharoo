@@ -10,7 +10,7 @@ const iso=s=>String(s).replace(" ","T").replace(/Z?$/,"Z").replace(/(\.\d{3})\d*
 const succ=s=>s.slice(0,-1)+String.fromCharCode(s.charCodeAt(s.length-1)+1)
 const text=b=>{try{return decodeURIComponent(Array.from(b,x=>"%"+x.toString(16).padStart(2,"0")).join(""))}catch{err(400,"MalformedXML","Body is not valid UTF-8")}}
 const q64=s=>s.replace(/^"|"$/g,"").replace(/&quot;/g,"")
-const CHUNK=262144,MAX_OBJECT=1073741824,SUPPORTED=["crc32","crc32c","sha1","sha256"],UNSUPPORTED=["crc64nvme","sha512","xxhash64","xxhash3","xxhash128"]
+const CHUNK=262144,SUPPORTED=["crc32","crc32c","sha1","sha256"],UNSUPPORTED=["crc64nvme","sha512","xxhash64","xxhash3","xxhash128"]
 function xml(e,status,body){e.response.header().set("Content-Type","application/xml");return e.string(status,'<?xml version="1.0" encoding="UTF-8"?>'+body)}
 function failure(e,error,rid){
   let status=error&&error.status||500,code=error&&error.code,message=error&&error.message
@@ -41,8 +41,8 @@ function bucketOf(app,p,name){
 }
 function keyPath(key){try{return files.canonical(key)}catch(x){err(400,"InvalidArgument","Unsupported object key: "+x.message)}}
 function etagOf(row){return '"'+(row.getString("etag")||row.getString("sha256")||$security.md5(row.id+":"+row.getInt("revision")))+'"'}
-function limit(app,r){const cfg=meta.config(r);return Math.min(admin.settings(app).s3_max_object_bytes,cfg.max_size||Infinity)}
-function tooLarge(){err(400,"EntityTooLarge","Your proposed upload exceeds the maximum allowed object size")}
+function limit(app,r){return admin.objectLimit(app,r,true)}
+function tooLarge(max){err(400,"EntityTooLarge","Your proposed upload exceeds the maximum allowed object size of "+max+" bytes")}
 function rootPathAllowed(path){
   if(!path||path==="/")return false
   if(/^(\/api\/|\/_\/|\/public\/|\/share\/|\/docs(?:\/|$)|\/brand\/|\/assets\/)/.test(path))return false
@@ -55,6 +55,7 @@ function staging(app){
   const fs=$filesystem.local(dir),w=fs.newWriter("data",{});let closed=false
   return {
     path:dir+"/data",dir,
+    writer:w,
     write(chunk){w.write(chunk)},
     close(){if(!closed){closed=true;w.close();fs.close()}},
     abort(){if(!closed){try{w.close()}catch{}try{fs.close()}catch{}closed=true}try{$os.removeAll(dir)}catch{}},
@@ -182,14 +183,14 @@ function streamPayload(e,au,limitBytes,write,deferFile,opts){
   if(!deferFile)for(const alg of algList)hashers[alg]=hash.create(alg)
   const head=[];let total=0
   const emit=part=>{
-    total+=part.length;if(total>limitBytes)tooLarge()
+    total+=part.length;if(total>limitBytes)tooLarge(limitBytes)
     if(!deferFile)for(const alg of algList)hashers[alg].update(part)
     headOf(part,head);write(part)
   }
   if(plan.streaming){
     const n=Number(e.request.header.get("x-amz-decoded-content-length"))
     if(!Number.isInteger(n)||n<0)err(411,"MissingContentLength","x-amz-decoded-content-length is required")
-    if(n>limitBytes)tooLarge();const decoded=n
+    if(n>limitBytes)tooLarge(limitBytes);const decoded=n
     const clHeader=e.request.header.get("content-length")
     let encoded=-1
     if(clHeader!==null&&clHeader!==""){encoded=Number(clHeader);if(!Number.isInteger(encoded)||encoded<0)err(400,"InvalidRequest","Invalid Content-Length")}
@@ -236,7 +237,7 @@ function streamPayload(e,au,limitBytes,write,deferFile,opts){
           plan.trailers=trailers;break
         }
         if(total+size>decoded)err(400,"IncompleteBody","Decoded payload exceeds x-amz-decoded-content-length")
-        if(total+size>limitBytes)tooLarge()
+        if(total+size>limitBytes)tooLarge(limitBytes)
         let chunkHash=null,chunkBuf=null,chunkOff=0
         if(plan.mode==="signed"){
           if(nativeChunk){
@@ -280,7 +281,20 @@ function streamPayload(e,au,limitBytes,write,deferFile,opts){
     if(cl===null||cl==="")err(411,"MissingContentLength","Content-Length is required for non-streaming uploads")
     const declared=Number(cl)
     if(!Number.isInteger(declared)||declared<0)err(400,"InvalidRequest","Invalid Content-Length")
-    if(declared>limitBytes)tooLarge()
+    if(declared>limitBytes)tooLarge(limitBytes)
+    // Go streams the raw request through cat into the staging writer. Signed
+    // aws-chunked framing still goes through the verifier above.
+    if(deferFile&&declared&&opts.writer&&typeof $os.cmd==="function"){
+      const copy=$os.cmd("cat")
+      if(!copy.err){
+        // The raw PUT is consumed once. Skip PocketBase's replay spool.
+        const body=e.request.body
+        copy.stdin=typeof body.reread==="function"&&body.readCloser?body.readCloser:body
+        copy.stdout=opts.writer
+        try{copy.run()}catch{err(400,"IncompleteBody","Unable to read request body")}
+        return {size:declared,head,plan,native:true}
+      }
+    }
     const input=inputReader(e.request.body,declared)
     for(;;){const part=input.readSome(CHUNK);if(!part)break;emit(part)}
     if(total!==declared)err(400,"IncompleteBody","The request body is shorter than Content-Length")
@@ -293,8 +307,14 @@ function dropStaged(staged){if(staged&&staged.dir)try{$os.removeAll(staged.dir)}
 function stageUpload(e,au,max){
   const st=staging(e.app);let ok=false
   try{
-    const info=streamPayload(e,au,max,chunk=>st.write(chunk),true,{dir:st.dir,nativeSha:probeNativeSha(st.dir)})
+    const info=streamPayload(e,au,max,chunk=>st.write(chunk),true,{writer:st.writer,dir:st.dir,nativeSha:probeNativeSha(st.dir)})
     st.close();ok=true
+    if(info.native){
+      const file=$filesystem.fileFromPath(st.path)
+      if(file.size!==info.size)err(400,"IncompleteBody","Size differs from Content-Length")
+      const rd=file.reader.open()
+      try{info.head=toBytes(rd,16)}finally{rd.close()}
+    }
     const checked=verifyStaged(info.plan,st.path)
     return {path:st.path,dir:st.dir,size:info.size,head:info.head,checksumAlg:checked.checksumAlg,checksumValue:checked.checksumValue,cleanup(){dropStaged(this)}}
   }catch(error){if(ok)dropStaged(st);else st.abort();throw error}
@@ -370,7 +390,7 @@ function store(app,p,r,path,staged,hdr,etag,folder=false){
   ensureParents(app,p,r,c,path)
   if(folder){const f=a.save(app,c.id,{path,folder:true,revision:1,created_by:actor,updated_by:actor});a.event(app,p,r,"folder_created",f.id,{after:files.info(f),via:"s3"});return f}
   const name=path.split("/").pop(),cfg=meta.config(r),size=staged.size,type=meta.mime(staged.head||[])
-  if(size>limit(app,r))tooLarge()
+  if(size>limit(app,r))tooLarge(limit(app,r))
   if(cfg.mime_types&&cfg.mime_types.length&&!cfg.mime_types.includes(type))err(400,"InvalidArgument","File MIME not allowed")
   if(cfg.extensions&&cfg.extensions.length&&!cfg.extensions.some(x=>name.toLowerCase().endsWith("."+x)))err(400,"InvalidArgument","File extension not allowed")
   admin.enforceGrowth(app,size)
@@ -467,7 +487,7 @@ function copyObject(e,app,p,r,path,hdr){
   const replace=(e.request.header.get("x-amz-metadata-directive")||"COPY").toUpperCase()==="REPLACE"
   if(sr.id===r.id&&from===path&&!replace)err(400,"InvalidRequest","This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata")
   const total=row.getInt("byte_size"),[start,end]=parseRange(e.request.header.get("x-amz-copy-source-range"),total),size=end-start+1
-  if(size>limit(app,r))tooLarge()
+  if(size>limit(app,r))tooLarge(limit(app,r))
   const staged=stageStored(app,row,start,size)
   try{
     const out=tx(e,t=>store(t,p,r,path,staged,replace?hdr:a.json(row,"s3_meta",{user:{}}),a.secret()))
@@ -530,11 +550,11 @@ function multipart(e,app,p,r,path,q,au,method){
     const n=Number(q.partNumber);if(!Number.isInteger(n)||n<1||n>10000)err(400,"InvalidArgument","Part number must be between 1 and 10000")
     a.requirePerm(app,p,r,"create")
     const max=limit(app,r),have=a.list(app,"sr_s3_parts","upload = {:u}",{u:u.id},"",10001),used=have.filter(x=>x.getInt("number")!==n).reduce((s,x)=>s+x.getInt("size"),0),remaining=max-used
-    if(remaining<=0)tooLarge()
+    if(remaining<=0)tooLarge(max)
     if(e.request.header.get("x-amz-copy-source")){
       const {row}=copySource(e,app,p)
       const total=row.getInt("byte_size"),[start,end]=parseRange(e.request.header.get("x-amz-copy-source-range"),total),size=end-start+1
-      if(size>remaining)tooLarge()
+      if(size>remaining)tooLarge(max)
       const staged=stageStored(app,row,start,size)
       try{
         const etag=a.secret();savePart(e,app,p,r,path,u,n,size,etag,staged)
@@ -572,7 +592,7 @@ function multipart(e,app,p,r,path,q,au,method){
     }
     return row
   })
-  const total=parts.reduce((s,x)=>s+x.getInt("size"),0);if(total>limit(app,r))tooLarge()
+  const total=parts.reduce((s,x)=>s+x.getInt("size"),0);if(total>limit(app,r))tooLarge(limit(app,r))
   const st=staging(app),head=[];let ok=false
   try{
     const fs=app.newFilesystem()

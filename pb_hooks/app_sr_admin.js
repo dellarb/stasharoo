@@ -1,5 +1,8 @@
 const a=require(__hooks+"/app_sr_auth.js"),lib=require(__hooks+"/core_lib.js"),rt=require(__hooks+"/app_sr_routes.js")
-const defaults={max_tables_per_user:0,max_buckets_per_user:0,storage_limit_bytes:0,max_upload_bytes:20971520,history_days:0,recycle_days:30,s3_enabled:0,s3_max_object_bytes:20971520,s3_root_endpoint:0}
+const MAX_FILE=1073741824
+// One bucket file/object ceiling for REST and S3. max_upload_bytes and s3_max_object_bytes are retained only as
+// legacy per-API caps that tighten it for settings saved before the ceilings were unified.
+const defaults={max_file_bytes:268435456,max_tables_per_user:0,max_buckets_per_user:0,storage_limit_bytes:0,history_days:0,recycle_days:30,s3_enabled:0,s3_root_endpoint:0}
 function settings(app){return {...defaults,...(lib.getMeta(app,"stasharoo_settings")||{})}}
 function requireAdmin(p){if(!p.admin)a.fail(403,"Administrator required")}
 function size(app){
@@ -17,7 +20,13 @@ function enforceGrowth(app,bytes){
  const cap=settings(app).storage_limit_bytes
  if(cap){const current=size(app).total_bytes,reserve=Math.max(65536,Math.ceil(bytes*2));if(current+reserve>cap)a.fail(409,"Storage quota would be exceeded")}
 }
-function uploadLimit(app){return settings(app).max_upload_bytes}
+// Keep archive imports and table attachments on their previous limit.
+function uploadLimit(app){return settings(app).max_upload_bytes||20971520}
+function objectLimit(app,r,s3=false){
+ const cfg=a.json(r,"file_config",{}),opts=settings(app)
+ return Math.min(opts.max_file_bytes,(s3?opts.s3_max_object_bytes:opts.max_upload_bytes)||Infinity,cfg.max_size||Infinity)
+}
+
 function purge(app,p,r){
  if(!r||!r.getString("trashed_at")||!a.humanOwner(p,r))a.fail(404,"Resource not found")
  const c=a.backing(app,r)
@@ -42,7 +51,21 @@ function route(e,op){
  return rt.write(e,(app,p,b)=>{
   if(op==="purge"){const r=a.byId(app,"sr_resources",rt.path(e,"id"));if(!r||!a.humanOwner(p,r))a.fail(404,"Resource not found");if(b.confirm!==r.getString("slug"))a.fail(422,"Confirm using slug");return purge(app,p,r)}
   requireAdmin(p);const cfg=settings(app)
-  for(const k of Object.keys(b)){if(!Object.prototype.hasOwnProperty.call(defaults,k)||!Number.isSafeInteger(b[k])||b[k]<0)a.fail(422,"Invalid setting: "+k);if(k==="max_upload_bytes"&&(b[k]<1||b[k]>20971520))a.fail(422,"Upload cap must be 1–20 MiB");if(k==="s3_enabled"&&b[k]>1)a.fail(422,"s3_enabled must be 0 or 1");if(k==="s3_max_object_bytes"&&(b[k]<1||b[k]>1073741824))a.fail(422,"S3 object cap must be 1 byte–1 GiB");if(k==="s3_root_endpoint"&&b[k]>1)a.fail(422,"s3_root_endpoint must be 0 or 1");if(k.endsWith("_days")&&b[k]>36500)a.fail(422,"Retention exceeds limit");cfg[k]=b[k]}
+  for(const [k,value] of Object.entries(b)){
+   if(!Number.isSafeInteger(value)||value<0)a.fail(422,"Invalid setting: "+k)
+   if(k==="max_upload_bytes"||k==="s3_max_object_bytes"){
+    const max=k==="max_upload_bytes"?20971520:MAX_FILE
+    if(value>max)a.fail(422,"File size limit must be 0–"+max+" bytes")
+    if(value)cfg[k]=value
+    else delete cfg[k]
+    continue
+   }
+   if(!Object.prototype.hasOwnProperty.call(defaults,k))a.fail(422,"Invalid setting: "+k)
+   if(k==="max_file_bytes"&&(value<1||value>MAX_FILE))a.fail(422,"Invalid file size limit")
+   if((k==="s3_enabled"||k==="s3_root_endpoint")&&value>1)a.fail(422,k+" must be 0 or 1")
+   if(k.endsWith("_days")&&value>36500)a.fail(422,"Retention exceeds limit")
+   cfg[k]=value
+  }
   lib.setMeta(app,"stasharoo_settings",cfg);lib.audit(app,null,{id:"stasharoo_settings",email:""},"stasharoo_settings_changed",p.kind+":"+p.id);return cfg
  })
 }
@@ -73,4 +96,4 @@ function activity(e){
  })
 }
 function transfer(e){return rt.write(e,(app,p,b)=>{const r=rt.ref(e,app,p);if(!a.humanOwner(p,r))a.fail(403,"Owner or administrator required");if(b.confirm!==r.getString("slug"))a.fail(422,"Confirm using slug");const next=a.owner(app,b.owner),previous=r.getString("owner");if(next!==previous){const limit=settings(app)["max_"+r.getString("kind")+"_per_user"];if(limit&&a.list(app,"sr_resources","kind = {:k} && owner = {:u}",{k:r.getString("kind"),u:next},"",limit).length>=limit)a.fail(409,"New owner is at resource limit");a.save(app,"sr_resources",{owner:next},r);a.event(app,p,r,"access_changed","",{previous_owner:previous,owner:next})}return a.describe(app,p,r)})}
-module.exports={settings,size,enforceCreate,enforceGrowth,uploadLimit,purge,route,cleanup,activity,transfer}
+module.exports={objectLimit,settings,size,enforceCreate,enforceGrowth,uploadLimit,purge,route,cleanup,activity,transfer}

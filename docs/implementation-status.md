@@ -47,3 +47,4 @@ docker compose build
 ## UI follow-up
 
 The UI follow-up preserves the PocketBase Base shell and introduces no new runtime dependencies. Verify all new forms in browser UAT, especially revision conflicts, paste validation, keyboard focus, drag/drop, folder navigation and file sharing, import sheet/mapping selection, narrow screens, admin privilege boundaries and schema previews. No CI or deployment was run for this follow-up.
+- Bucket file creates/replacements over REST now hash the multipart reader before opening the write transaction and reuse the uploaded file. REST and S3 share a 256 MiB default bucket file/object limit (legacy `max_upload_bytes`/`s3_max_object_bytes` and `file_config.max_size` only tighten it). Table attachments, archive imports and the REST multipart format are unchanged.

@@ -1,4 +1,4 @@
-const a=require(__hooks+"/app_sr_auth.js"),z=require(__hooks+"/app_sr_archive.js")
+const a=require(__hooks+"/app_sr_auth.js")
 function mime(b){
  const starts=(values,off=0)=>values.every((x,i)=>b[i+off]===x),ascii=(s,off=0)=>starts(Array.from(s,x=>x.charCodeAt(0)),off)
  if(starts([137,80,78,71,13,10,26,10]))return "image/png"
@@ -11,13 +11,44 @@ function mime(b){
  return "application/octet-stream"
 }
 function config(r){return a.json(r,"file_config",{})}
-function checked(app,r,f){
- const admin=require(__hooks+"/app_sr_admin.js"),cfg=config(r),limit=Math.min(admin.uploadLimit(app),cfg.max_size||20971520)
- if(f.size>limit)a.fail(413,"File exceeds configured maximum")
- const b=z.uploadedBytes(f,limit),type=mime(b),name=String(f.originalName)
+function checkSize(app,r,f){
+ const limit=require(__hooks+"/app_sr_admin.js").objectLimit(app,r)
+ if(f.size>limit)a.fail(413,"File exceeds the maximum size of "+limit+" bytes")
+}
+// Let Go pipe the multipart reader directly to the native digest utility.
+// Reopen for the portable fallback so a failed command cannot skip a prefix.
+function digest(f){
+ const reader=f.reader.open()
+ try{
+  const cmd=$os.cmd("sha256sum")
+  cmd.stdin=reader
+  const result=toString(cmd.output()).split(/\s/)[0]
+  if(/^[a-f0-9]{64}$/.test(result))return result
+ }catch{}finally{reader.close()}
+ const h=require(__hooks+"/app_sr_hash.js").sha256(),rd=f.reader.open()
+ try{
+  for(let left=f.size;left>0;){
+   const b=toBytes(rd,Math.min(left,262144))
+   if(!b.length)a.fail(422,"Incomplete file")
+   h.update(b);left-=b.length
+  }
+  return h.hex()
+ }finally{rd.close()}
+}
+function checked(app,r,f,sha256){
+ const cfg=config(r),name=String(f.originalName)
+ if(sha256===undefined){
+  // Archive imports retain their original cap, independently of bucket uploads.
+  const limit=Math.min(require(__hooks+"/app_sr_admin.js").uploadLimit(app),cfg.max_size||20971520)
+  if(f.size>limit)a.fail(413,"File exceeds configured maximum")
+  sha256=digest(f)
+ }else checkSize(app,r,f)
+ const reader=f.reader.open()
+ let type
+ try{type=mime(toBytes(reader,16))}finally{reader.close()}
  if(cfg.mime_types?.length&&!cfg.mime_types.includes(type))a.fail(422,"File MIME not allowed")
  if(cfg.extensions?.length&&!cfg.extensions.some(x=>name.toLowerCase().endsWith("."+x)))a.fail(422,"File extension not allowed")
- return {mime_type:type,sha256:z.sha256(b),byte_size:b.length,original_name:name.slice(0,255),etag:"",s3_meta:{}}
+ return {mime_type:type,sha256,byte_size:f.size,original_name:name.slice(0,255),etag:"",s3_meta:{}}
 }
 function parse(b){
  if(!b||typeof b!=="object"||Array.isArray(b))a.fail(422,"Invalid file configuration")
@@ -27,4 +58,4 @@ function parse(b){
  if("extensions" in b){if(!Array.isArray(b.extensions)||b.extensions.length>50||b.extensions.some(x=>typeof x!=="string"||!(/^[a-z0-9]{1,12}$/).test(x)))a.fail(422,"Invalid extension list");cfg.extensions=[...new Set(b.extensions)]}
  return cfg
 }
-module.exports={mime,config,checked,parse}
+module.exports={mime,config,checkSize,digest,checked,parse}

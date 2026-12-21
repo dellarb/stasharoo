@@ -55,10 +55,10 @@ function ListPage({kind}:{kind:'tables'|'buckets'}){
 export const TablesPage=()=> <ListPage kind="tables"/>
 export const BucketsPage=()=> <ListPage kind="buckets"/>
 function str(x:unknown){return typeof x==='string'?x:x===undefined||x===null?'':JSON.stringify(x)}
-function TableData({base,resource,columns}:{base:string;resource:Resource;columns:Column[]}){
+function TableData({base,resource,columns,reloadSchema}:{base:string;resource:Resource;columns:Column[];reloadSchema:()=>Promise<void>}){
  const [row,setRow]=useState<Row|null>(null),[events,setEvents]=useState<Obj[]>([]),[error,setError]=useState('')
  const history=async(r:Row)=>{setRow(r);setEvents([]);setError('');try{setEvents((await api<{events:Obj[]}>(base+'/rows/'+r.id+'/history')).events)}catch(e){setError(msg(e))}}
- return <><DataGrid base={base} columns={columns} permissions={resource.permissions} history={r=>void history(r)} attachment={(r,c,reload,onError)=><AttachmentCell base={base} row={r} column={c} resource={resource} reload={reload} onError={onError}/>}/>{row&&<section className="panel sr-stack"><div className="sr-toolbar"><h3 style={{margin:0}}>Row history · <span className="sr-slug">{row.id}</span></h3><Button onClick={()=>setRow(null)}>Close</Button></div>{error&&<Notice tone="error">{error}</Notice>}{events.map(e=><details key={str(e.id)}><summary>{str(e.operation)} · {str(e.created)} · {str(e.id)}</summary><pre>{JSON.stringify(e.delta,null,2)}</pre></details>)}<Rollback base={base}/></section>}</>
+ return <><DataGrid base={base} columns={columns} reloadSchema={reloadSchema} permissions={resource.permissions} history={r=>void history(r)} attachment={(r,c,reload,onError)=><AttachmentCell base={base} row={r} column={c} resource={resource} reload={reload} onError={onError}/>}/>{row&&<section className="panel sr-stack"><div className="sr-toolbar"><h3 style={{margin:0}}>Row history · <span className="sr-slug">{row.id}</span></h3><Button onClick={()=>setRow(null)}>Close</Button></div>{error&&<Notice tone="error">{error}</Notice>}{events.map(e=><details key={str(e.id)}><summary>{str(e.operation)} · {str(e.created)} · {str(e.id)}</summary><pre>{JSON.stringify(e.delta,null,2)}</pre></details>)}<Rollback base={base}/></section>}</>
 }
 function Access({base,resource}:{base:string;resource:Resource}){
   const q=useCallback(()=>api<{grants:{kind:string;id:string;permissions:string[]}[]}>(base+'/access'),[base]);const {data,error,reload,setError}=useLoad(q)
@@ -94,7 +94,7 @@ function ResourceDetail(){
   if(!data)return <section className="panel">{error?<Notice tone="error">{error}</Notice>:<p>Loading…</p>}</section>
   const tabs=[...(data.permissions.includes('read')?[kind==='tables'?'Data':'Files',...(kind==='tables'?['Schema']:[]),'History']:[]),...(data.permissions.includes('control_access')?['Access']:[]),'Settings'];const current=tabs.includes(tab)?tab:tabs[0]
   return <><PageHeader title={data.name} lead={data.slug} back={{to:'/'+data.kind,label:data.kind==='tables'?'Tables':'Files'}}/>{schemaError&&<Notice tone="error">{schemaError}</Notice>}<Tabs tabs={tabs} current={current} onChange={setTab} label={data.name+' sections'}/><TabPanel id={'sr-tab-'+current}>
-    {current==='Data'&&<TableData base={base} resource={data} columns={columns}/>}
+    {current==='Data'&&<TableData base={base} resource={data} columns={columns} reloadSchema={loadSchema}/>}
     {current==='Schema'&&<SchemaForm base={base} permissions={data.permissions} columns={columns} reload={loadSchema}/>}
     {current==='Files'&&<BucketBrowser base={base} permissions={data.permissions}/>}
     {current==='Access'&&<><Access base={base} resource={data}/>{data.permissions.includes('read')&&<PublicationPanel base={base} resource={data}/>}</>}

@@ -24,6 +24,36 @@ bash scripts/build-esky.sh 0.0.1-dev
 
 This produces a versioned tar.gz with manifest.json and the standard PocketBase directories at the archive root. Esky must be pinned to PocketBase 0.43.1. Set PB_PUBLIC_URL, PB_ENCRYPTION_KEY, APP_ENV and initial BOOTSTRAP_ADMIN_* securely in Esky variables/secrets, then stage and activate the archive in a test app. No native sidecar or shell access at runtime. Remove bootstrap secrets after successful initial setup. See [production docs](docs/production.md).
 
+## S3-compatible API
+
+An optional, path-style S3 API exposes existing buckets (bucket = bucket slug, object key = file path). It is
+off by default and uses no extra services; files written over S3, REST or the UI are the same rows.
+
+1. Enable: as an admin, `PATCH /api/v1/admin/settings {"s3_enabled":1}`. `s3_max_object_bytes` (default 20 MiB,
+   max 128 MiB) caps one object; objects are buffered in memory, not streamed, on upload.
+2. Credentials: on an API key use **Enable S3** in the UI (or `POST /api/v1/keys/{id}/s3`; `DELETE` revokes). The
+   access key ID is the key ID. Rotate shows a new secret once. Permissions are the key's existing global and
+   per-bucket grants (read/create/update/delete); disabling, expiring or revoking the key stops S3 access too.
+3. Endpoint: `https://HOST/s3`, path-style, any region (e.g. `us-east-1`), SigV4 only. Use TLS: request-body
+   hashes are verified only for bodies up to 32 KiB, and aws-chunked chunk signatures/trailers are not verified.
+
+```bash
+export AWS_ACCESS_KEY_ID=<key id> AWS_SECRET_ACCESS_KEY=<s3 secret>
+aws --endpoint-url https://HOST/s3 s3 cp file.bin s3://my-bucket/dir/file.bin
+aws --endpoint-url https://HOST/s3 s3 presign s3://my-bucket/dir/file.bin   # needs s3.signature_version=s3v4
+rclone: type=s3 provider=Other endpoint=https://HOST/s3 access_key_id=... secret_access_key=...
+```
+
+Supported: ListBuckets, HeadBucket, GetBucketLocation, ListObjects v1/v2 (prefix, delimiter, pagination,
+`encoding-type=url`), Get/Head (ranges, conditional) / Put / Delete / Copy object, DeleteObjects, multipart upload
+(initiate, part, complete, abort, list uploads), content type, Cache-Control/Content-*/`x-amz-meta-*`, presigned
+GET/PUT. Keys use Stasharoo path rules (max 24 segments, no `%`, `\`, control characters, `.`/`..` or empty
+segments); parent folders are created implicitly and empty folders are not listed. ETags are opaque (not MD5).
+Not supported: creating/deleting buckets (do it in Stasharoo), versioning, ACLs, tagging, policies, ListParts,
+anonymous access, virtual-hosted style. Restic cannot use a `/s3` path prefix (it reads the first path segment as
+the bucket); front the API with a reverse proxy that maps `/{bucket}/...` to `/s3/{bucket}/...`.
+Every S3 write is audited like REST (`via: "s3"` in the event delta, actor `key:<id>`).
+
 ## Tests
 
 ```sh

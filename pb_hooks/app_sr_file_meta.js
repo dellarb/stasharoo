@@ -17,7 +17,7 @@ function checked(app,r,f){
  const b=z.uploadedBytes(f,limit),type=mime(b),name=String(f.originalName)
  if(cfg.mime_types?.length&&!cfg.mime_types.includes(type))a.fail(422,"File MIME not allowed")
  if(cfg.extensions?.length&&!cfg.extensions.some(x=>name.toLowerCase().endsWith("."+x)))a.fail(422,"File extension not allowed")
- return {mime_type:type,sha256:z.sha256(b),byte_size:b.length,original_name:name.slice(0,255)}
+ return {mime_type:type,sha256:z.sha256(b),byte_size:b.length,original_name:name.slice(0,255),etag:"",s3_meta:{}}
 }
 function parse(b){
  if(!b||typeof b!=="object"||Array.isArray(b))a.fail(422,"Invalid file configuration")

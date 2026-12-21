@@ -217,7 +217,7 @@ Each file has immutable ID, editable logical path/name, optional description, or
 - Resolve files by stable ID or path. Rename/move keeps ID; path URLs may change. Enforce unambiguous path parsing, length/depth limits, separator normalisation, and reject traversal, absolute paths, encoded traversal, NUL/control characters and archive path escapes. Define case sensitivity consistently (recommended case-sensitive canonical paths, documented).
 - Existing file replacement requires update, creation requires create, deletion requires delete; bulk operations check every affected action. Do not implicitly overwrite an existing path on upload without explicit replace semantics.
 - Bucket tabs: Files, Access, History, Settings. File list/breadcrumbs, drag/drop upload, folder navigation, downloads and safe previews.
-- No S3 protocol, mounts, external storage integrations, resumable uploads, image transformation, file processing, content versioning or per-file/folder ACLs.
+- S3 is an optional, off-by-default path-style API over existing buckets (see README); no mounts, external storage integrations, resumable uploads, image transformation, file processing, content versioning or per-file/folder ACLs.
 
 ## 9. File attachments and serving
 
@@ -452,7 +452,7 @@ Mandatory controls:
 
 ## 20. Operational requirements
 
-- Package and deploy using normal PBB/Esky conventions. Keep development and production separate. No additional container, PostgreSQL, Redis, S3 or external job queue.
+- Package and deploy using normal PBB/Esky conventions. Keep development and production separate. No additional container, PostgreSQL, Redis, external S3 service or external job queue.
 - Startup migration is idempotent and preserves dynamic user collections and data. Never treat user-generated collections as disposable schema during application upgrades. Test old app release against compatible DB migrations; distinguish Esky code rollback from DB restore. Do not assume rolling back code reverses schema/data migrations.
 - Scheduled retention cleanup, orphan reconciliation and optional usage accounting should work with Esky on-demand sleep/cron scheduling. Bounded work per run; recover after missed runs. No reliance on background execution after response if runtime may stop.
 - Log structured operational failures, correlation IDs, startup/migration status and cleanup summaries through Esky/PocketBase logs. Redact keys, bearer links, values from sensitive fields and uploaded data. Provide useful admin error states without stack traces.
@@ -528,7 +528,7 @@ Record test environment, exact PBB/PocketBase/Esky versions, release commit, res
 
 ## 23. Explicit exclusions
 
-No workspaces/groups, resource tags/favourites, access requests, extra roles, relationships, joins, formulas, rollups, computed columns, custom expression engine, arbitrary SQL, composite indexes, spreadsheet views/drag-fill/conditional formatting, dashboards, form builder, automation, webhook delivery, live subscriptions, dedicated sync engine, idempotency-key service, MCP server, official client SDKs, external connectors, S3 protocol, mounts, per-file/folder ACLs, external storage, resumable uploads, image transformations, file processing, public writes, password-protected links, multiple named links per target, per-key quotas, billing, scheduled key rotation, historical file binaries, schema rollback, arbitrary table point-in-time rollback or separate full-instance backup system.
+No workspaces/groups, resource tags/favourites, access requests, extra roles, relationships, joins, formulas, rollups, computed columns, custom expression engine, arbitrary SQL, composite indexes, spreadsheet views/drag-fill/conditional formatting, dashboards, form builder, automation, webhook delivery, live subscriptions, dedicated sync engine, idempotency-key service, MCP server, official client SDKs, external connectors, S3 versioning/ACLs/tagging/bucket creation, mounts, per-file/folder ACLs, external storage, resumable uploads, image transformations, file processing, public writes, password-protected links, multiple named links per target, per-key quotas, billing, scheduled key rotation, historical file binaries, schema rollback, arbitrary table point-in-time rollback or separate full-instance backup system.
 
 No unapproved expansion into Baserow/Nextcloud/MinIO clones. Reconsider additions only after a real user problem is demonstrated and core release is in use.
 

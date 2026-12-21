@@ -82,7 +82,8 @@ function download(e,app,row,stored,name,cache=0){
   const fs=app.newFilesystem()
   try{
     const h=e.response.header()
-    const bytes=archive.stored(app,row,stored,20971520),type=meta.mime(bytes),hash=archive.sha256(bytes),safe=["image/png","image/jpeg","image/gif","image/webp","application/pdf"].includes(type)
+    // Files whose type and tag were recorded at write time stream straight from storage; legacy rows are sniffed and hashed.
+    const known=stored===row.getString("blob")&&row.getString("mime_type")&&(row.getString("etag")||row.getString("sha256")),bytes=known?null:archive.stored(app,row,stored,20971520),type=known?row.getString("mime_type"):meta.mime(bytes),hash=known?(row.getString("etag")||row.getString("sha256")):archive.sha256(bytes),safe=["image/png","image/jpeg","image/gif","image/webp","application/pdf"].includes(type)
     h.set("Cache-Control",cache>0?"public, max-age="+cache:"private, no-store")
     h.set("X-Content-Type-Options","nosniff")
     h.set("ETag",'"'+hash+'"')
@@ -120,4 +121,4 @@ function attachment(e,op){
     return a.effective(app,p,r).includes("read")?rows.snapshot(r,row):{id:row.id,_revision:rev}
   })
 }
-module.exports={canonical,info,find,byPath,list,fileRoute,download,downloadRoute,attachment}
+module.exports={canonical,info,find,byPath,list,fileRoute,download,downloadRoute,attachment,clearShare}

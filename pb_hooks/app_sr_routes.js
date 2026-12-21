@@ -49,7 +49,9 @@ function keys(e,op){
     }
     const k=a.byId(app,"sr_keys",path(e,"id"));a.keyAccess(p,k)
     if(op==="rotate"){const secret=a.secret();a.save(app,"sr_keys",{digest:$security.sha256(secret)},k);return Object.assign(a.keyInfo(k),{token:"srk_"+k.id+"."+secret})}
-    if(op==="delete"){a.save(app,"sr_keys",{enabled:false,digest:$security.sha256(a.secret())},k);return a.keyInfo(k)}
+    if(op==="s3"){const secret=a.secret().slice(0,40);a.save(app,"sr_keys",{s3_secret:secret},k);lib.audit(app,null,{id:k.id,email:""},"stasharoo_s3_credentials_issued",p.kind+":"+p.id);return Object.assign(a.keyInfo(k),{access_key_id:k.id,secret_access_key:secret})}
+    if(op==="s3_revoke"){a.save(app,"sr_keys",{s3_secret:""},k);lib.audit(app,null,{id:k.id,email:""},"stasharoo_s3_credentials_revoked",p.kind+":"+p.id);return a.keyInfo(k)}
+    if(op==="delete"){a.save(app,"sr_keys",{enabled:false,s3_secret:"",digest:$security.sha256(a.secret())},k);return a.keyInfo(k)}
     const options=a.keyOptions(p,b);if("manager" in b){if(!p.admin)a.fail(403,"Admin required");options.manager=a.owner(app,b.manager)}
     a.save(app,"sr_keys",options,k);return a.keyInfo(k)
   })

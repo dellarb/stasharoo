@@ -252,6 +252,40 @@ a.sr-resource:hover{background:var(--accent-tint);color:var(--ink)}
 .sr-link{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;text-decoration:underline;padding:0;text-align:left}
 
 /* --- Misc blocks ---------------------------------------------------------- */
+.sr-key-table{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);overflow-x:auto}
+.sr-key-table table{width:100%;border-collapse:collapse;font-size:.9375rem;font-variant-numeric:tabular-nums}
+.sr-key-table th{background:var(--surface-2);color:var(--ink-2);font-size:.75rem;font-weight:700;letter-spacing:.02em;text-transform:uppercase;text-align:left;padding:.6rem 1rem;border-bottom:1px solid var(--line-strong);white-space:nowrap}
+.sr-key-table td{padding:.7rem 1rem;border-bottom:1px solid var(--line);vertical-align:middle}
+.sr-key-table tbody tr:last-child td{border-bottom:0}
+.sr-key-table tbody tr:hover td{background:color-mix(in srgb,var(--accent-tint) 45%,var(--surface))}
+.sr-key-table tr.is-inactive .sr-key-name strong{color:var(--ink-3)}
+.sr-key-name{display:flex;flex-direction:column;gap:2px;min-width:12rem}
+.sr-key-name strong{font-weight:650;overflow-wrap:anywhere}
+.sr-key-name span{font-size:.8125rem;color:var(--ink-3)}
+.sr-key-name code,.sr-key-secret code{font:.8125rem ui-monospace,SFMono-Regular,Menlo,monospace}
+.sr-key-badges{display:flex;gap:4px;flex-wrap:wrap}
+.sr-key-access{display:flex;flex-direction:column;gap:2px}
+.sr-key-scope{font-size:.875rem;white-space:nowrap}
+.sr-key-scope b{font-weight:650}
+.sr-key-date{white-space:nowrap;color:var(--ink-2)}
+.sr-key-actions{text-align:right;white-space:nowrap;width:1%}
+.sr-key-actions .sr-act{vertical-align:middle}
+.sr-key-more{padding-inline:.45rem;color:var(--ink-2)}
+.sr-key-secret{border:1px solid var(--ok);background:var(--ok-tint);border-radius:var(--radius);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.sr-key-secret dl{margin:0;display:flex;flex-direction:column;gap:6px}
+.sr-key-secret dl>div{display:grid;grid-template-columns:minmax(8rem,10rem) minmax(0,1fr);gap:4px 12px;align-items:center}
+.sr-key-secret dt{font-size:.8125rem;font-weight:650;color:var(--ink-2)}
+.sr-key-secret dd{margin:0;display:flex;align-items:center;gap:8px;min-width:0}
+.sr-key-secret dd code{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);padding:.35rem .55rem;user-select:all}
+@media (max-width:640px){.sr-key-secret dl>div{grid-template-columns:1fr}
+ .sr-key-table{overflow:visible}.sr-key-table table,.sr-key-table tbody{display:block}.sr-key-table thead{display:none}
+ .sr-key-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:12px 14px;border-bottom:1px solid var(--line)}
+ .sr-key-table tbody tr:last-child{border-bottom:0}
+ .sr-key-table td{display:block;padding:0;border:0;background:none!important}
+ .sr-key-table td[data-label]{grid-column:1/-1;display:grid;grid-template-columns:5.5rem minmax(0,1fr);gap:8px;align-items:start}
+ .sr-key-table td[data-label]::before{content:attr(data-label);font-size:.8125rem;color:var(--ink-3)}
+ .sr-key-table .sr-key-cell-name{grid-row:1}.sr-key-table .sr-key-actions{grid-row:1;grid-column:2;width:auto}
+ .sr-key-name{min-width:0}.sr-key-scope{white-space:normal}}
 .sr-key-card{border:1px solid var(--line);border-radius:var(--radius);padding:16px;display:flex;flex-direction:column;gap:12px;background:var(--surface)}
 .sr-key-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .sr-key-head strong{font-size:1.0625rem}
@@ -323,5 +357,5 @@ input[type=file]::file-selector-button:hover{background:var(--accent-tint);borde
 .sr-menu button:disabled{opacity:.45;cursor:default}
 .sr-menu button.is-danger{color:var(--danger,#b42318)}
 .sr-dialog.sr-dialog-wide{width:min(44rem,calc(100vw - 2rem));max-height:calc(100vh - 2rem);overflow:auto}
-.sr-dialog .sr-form{border:0;box-shadow:none;padding:0;margin:0}
+.sr-dialog .sr-form{border:0;box-shadow:none;padding:0;margin:0;background:none}
 .sr-dialog pre{max-height:14rem;overflow:auto}

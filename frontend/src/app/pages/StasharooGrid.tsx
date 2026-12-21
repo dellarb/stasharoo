@@ -42,8 +42,8 @@ function EditableCell({c,row,editable,save,error}:{c:Column;row:GridRow;editable
  return <div className={invalid?'sr-invalid':undefined} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))void commit()}} onKeyDown={e=>{if(e.key==='Escape'){cancel.current=true;setValue(initial);setInvalid(false);e.stopPropagation();(e.target as HTMLElement).blur()}}}><TypedInput column={c} value={value} onChange={setValue}/></div>
 }
 type Props={base:string;columns:Column[];permissions:string[];attachment:(row:GridRow,column:Column,reload:()=>Promise<void>,error:(s:string)=>void)=>ReactNode;history:(row:GridRow)=>void;reloadSchema?:()=>Promise<void>}
-type MenuItem={label:string;run:()=>void;disabled?:boolean;danger?:boolean}
-type MenuState={x:number;y:number;label:string;items:MenuItem[][]}
+export type MenuItem={label:string;run:()=>void;disabled?:boolean;danger?:boolean}
+export type MenuState={x:number;y:number;label:string;items:MenuItem[][]}
 export function DataGrid({base,columns,permissions,attachment,history,reloadSchema}:Props){
  const [data,setData]=useState<GridRow[]>([]),[total,setTotal]=useState(0),[more,setMore]=useState(false),[page,setPage]=useState(1),[sort,setSort]=useState('id'),[filter,setFilter]=useState(''),[filterField,setFilterField]=useState(''),[filterOp,setFilterOp]=useState('eq'),[filterValue,setFilterValue]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false)
  const [selected,setSelected]=useState<string[]>([]),[anchor,setAnchor]=useState<CellPosition|null>(null),[focus,setFocus]=useState<CellPosition|null>(null),[widths,setWidths]=useState<Record<string,number>>({}),[order,setOrder]=useState<string[]>([]),[draft,setDraft]=useState<Record<string,string>>({}),[adding,setAdding]=useState(false)
@@ -129,7 +129,7 @@ export function DataGrid({base,columns,permissions,attachment,history,reloadSche
  </section>
 }
 
-function ContextMenu({menu,onClose}:{menu:MenuState;onClose:()=>void}){
+export function ContextMenu({menu,onClose}:{menu:MenuState;onClose:()=>void}){
  const ref=useRef<HTMLDivElement>(null),[pos,setPos]=useState({left:menu.x,top:menu.y})
  useEffect(()=>{const el=ref.current;if(!el)return;setPos({left:Math.max(4,Math.min(menu.x,window.innerWidth-el.offsetWidth-4)),top:Math.max(4,Math.min(menu.y,window.innerHeight-el.offsetHeight-4))});el.querySelector<HTMLElement>('button:not(:disabled)')?.focus()},[menu])
  useEffect(()=>{const away=(e:Event)=>{if(!ref.current?.contains(e.target as Node))onClose()},esc=(e:globalThis.KeyboardEvent)=>{if(e.key==='Escape')onClose()};document.addEventListener('pointerdown',away,true);document.addEventListener('keydown',esc);window.addEventListener('resize',onClose);window.addEventListener('blur',onClose);document.addEventListener('scroll',onClose,true);return()=>{document.removeEventListener('pointerdown',away,true);document.removeEventListener('keydown',esc);window.removeEventListener('resize',onClose);window.removeEventListener('blur',onClose);document.removeEventListener('scroll',onClose,true)}},[onClose])

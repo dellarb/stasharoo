@@ -46,7 +46,7 @@ export function signHeader({method='GET',path,rawQuery='',host,headers={},payloa
 
 // Sign an aws-chunked body with per-chunk signatures, the framing used by SDKs for STREAMING-AWS4-HMAC-SHA256-PAYLOAD.
 export function signChunks({data,chunkSize=65536,accessKey,secret,date,region='us-east-1',host,path,rawQuery='',headers={},now}){
-  const stamp=date||amzDate(now??Date.now()),scope=scopeOf(stamp,region,'s3'),key=signingKey(secret,stamp,region,'s3'),seed=hmac(key,'AWS4'+stamp.slice(0,8))
+  const stamp=date||amzDate(now??Date.now()),scope=scopeOf(stamp,region,'s3'),key=signingKey(secret,stamp,region,'s3')
   // Frame sizes are fixed before signing: header line = hex size + ';chunk-signature=' + 64 hex + CRLF, then data + CRLF;
   // the last frame is '0;chunk-signature=' + 64 + CRLF + CRLF.
   const frame=n=>n.toString(16).length+17+64+2+n+2
@@ -59,7 +59,7 @@ export function signChunks({data,chunkSize=65536,accessKey,secret,date,region='u
   const reqSig=hmac(key,'AWS4-HMAC-SHA256\n'+stamp+'\n'+scope+'\n'+sha256Hex(canon)).toString('hex')
   const frames=[];let prev=reqSig
   const push=(part)=>{
-    const sig=hmac(seed,'AWS4-HMAC-SHA256-PAYLOAD\n'+stamp+'\n'+scope+'\n'+prev+'\n'+EMPTY_SHA256+'\n'+(part?sha256Hex(part):EMPTY_SHA256)).toString('hex')
+    const sig=hmac(key,'AWS4-HMAC-SHA256-PAYLOAD\n'+stamp+'\n'+scope+'\n'+prev+'\n'+EMPTY_SHA256+'\n'+(part?sha256Hex(part):EMPTY_SHA256)).toString('hex')
     if(part)frames.push(Buffer.from(part.length.toString(16)+';chunk-signature='+sig+'\r\n'),part,Buffer.from('\r\n'))
     else frames.push(Buffer.from('0;chunk-signature='+sig+'\r\n\r\n'))
     prev=sig
@@ -98,7 +98,7 @@ export function client({endpoint,host,accessKey,secret,region='us-east-1',now}){
       const req=request({host:target.hostname,port:target.port,method,path:canonicalPath(urlPath)+(query?'?'+query:''),headers:{...signed.headers,'content-length':String(['GET','HEAD'].includes(method)?0:buf.length)}},res=>{
         const parts=[];res.on('data',d=>parts.push(d));res.on('end',()=>{
           const bytes=Buffer.concat(parts),h=new Headers();for(const [k,v] of Object.entries(res.headers))if(Array.isArray(v))for(const x of v)h.append(k,x);else if(v!==undefined)h.set(k,v)
-          resolve({status:res.statusCode,headers:h,bytes,text:bytes.toString('utf8')})
+          resolve({status:res.statusCode,headers:h,bytes,text:bytes.length<=16777216?bytes.toString('utf8'):''})
         })
       })
       req.on('error',reject);if(!['GET','HEAD'].includes(method))req.write(buf);req.end()

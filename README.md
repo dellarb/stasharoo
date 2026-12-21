@@ -29,31 +29,64 @@ This produces a versioned tar.gz with manifest.json and the standard PocketBase 
 An optional, path-style S3 API exposes existing buckets (bucket = bucket slug, object key = file path). It is
 off by default and uses no extra services; files written over S3, REST or the UI are the same rows.
 
-1. Enable: as an admin, `PATCH /api/v1/admin/settings {"s3_enabled":1}`. `s3_max_object_bytes` (default 20 MiB,
-   max 128 MiB) caps one object; objects are buffered in memory, not streamed, on upload.
-2. Credentials: on an API key use **Enable S3** in the UI (or `POST /api/v1/keys/{id}/s3`; `DELETE` revokes). The
+1. Enable: as an admin, `PATCH /api/v1/admin/settings {"s3_enabled":1}` (also available on the Storage page).
+   `s3_max_object_bytes` (default 20 MiB, maximum 1 GiB) caps one object; bucket `file_config.max_size` also
+   applies when set. The stored blob ceiling is 1 GiB. REST multipart uploads remain separately capped by
+   `max_upload_bytes` (default/max 20 MiB).
+2. Root endpoint: set `{"s3_root_endpoint":1}` to also accept S3 requests at the site root
+   (`/{bucket}/{key...}`), which restic requires because it treats the first path segment as the bucket. Only
+   SigV4-authenticated requests are routed there; UI, REST, public docs and `/s3` keep working. Leave it off if
+   you use both bucket and top-level paths on a reverse proxy.
+3. Credentials: on an API key use **Enable S3** in the UI (or `POST /api/v1/keys/{id}/s3`; `DELETE` revokes). The
    access key ID is the key ID. Rotate shows a new secret once. Permissions are the key's existing global and
    per-bucket grants (read/create/update/delete); disabling, expiring or revoking the key stops S3 access too.
-3. Endpoint: `https://HOST/s3`, path-style, any region (e.g. `us-east-1`), SigV4 only. Use TLS: request-body
-   hashes are verified only for bodies up to 32 KiB, and aws-chunked chunk signatures/trailers are not verified.
+4. Endpoint: `https://HOST/s3`, or `https://HOST` with `s3_root_endpoint=1`, path-style, any region (e.g.
+   `us-east-1`), SigV4 only. Use TLS in production.
 
 ```bash
 export AWS_ACCESS_KEY_ID=<key id> AWS_SECRET_ACCESS_KEY=<s3 secret>
 aws --endpoint-url https://HOST/s3 s3 cp file.bin s3://my-bucket/dir/file.bin
 aws --endpoint-url https://HOST/s3 s3 presign s3://my-bucket/dir/file.bin   # needs s3.signature_version=s3v4
 rclone: type=s3 provider=Other endpoint=https://HOST/s3 access_key_id=... secret_access_key=...
+restic (root endpoint): RESTIC_REPOSITORY=s3:https://HOST/my-bucket AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
 ```
 
 Supported: ListBuckets, HeadBucket, GetBucketLocation, ListObjects v1/v2 (prefix, delimiter, pagination,
 `encoding-type=url`), Get/Head (ranges, conditional) / Put / Delete / Copy object, DeleteObjects, multipart upload
-(initiate, part, complete, abort, list uploads), content type, Cache-Control/Content-*/`x-amz-meta-*`, presigned
-GET/PUT. Keys use Stasharoo path rules (max 24 segments, no `%`, `\`, control characters, `.`/`..` or empty
-segments); parent folders are created implicitly and empty folders are not listed. ETags are opaque (not MD5).
-Not supported: creating/deleting buckets (do it in Stasharoo), versioning, ACLs, tagging, policies, ListParts,
-anonymous access, virtual-hosted style. Clients that cannot take a path prefix in the endpoint (restic reads the
-first path segment as the bucket, so `https://HOST/s3` is seen as bucket `s3`) cannot be pointed at `/s3` directly;
-a reverse proxy that rewrites the path must also re-sign the request (the path is part of the SigV4 signature).
+(initiate, part, UploadPartCopy, ListParts, ListUploads, complete, abort), content type,
+Cache-Control/Content-*/`x-amz-meta-*`, presigned GET/PUT. Keys use Stasharoo path rules (max 24 segments, no `%`,
+`\`, control characters, `.`/`..` or empty segments); parent folders are created implicitly and empty folders are
+not listed. ETags are opaque (not MD5). Not supported: creating/deleting buckets (do it in Stasharoo), versioning,
+ACLs, tagging, policies, anonymous access, virtual-hosted style. Integrity modes not implemented are rejected
+explicitly (for example `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` and checksum algorithms outside CRC32,
+CRC32C, SHA-1, SHA-256).
 Every S3 write is audited like REST (`via: "s3"` in the event delta, actor `key:<id>`).
+
+### Streaming, integrity and stock-runtime limits
+
+Single object PUTs, multipart parts, multipart assembly and copies stream through bounded-memory staging files
+under `pb_data/s3tmp-*` (removed on completion, abort or failed/interrupted upload); downloads use PocketBase's
+filesystem streaming (`Range`/conditional requests included). The server verifies the full-body
+`x-amz-content-sha256` hash, per-chunk signatures for `STREAMING-AWS4-HMAC-SHA256-PAYLOAD`, header/trailer
+checksums (`x-amz-checksum-crc32`, `crc32c`, `sha1`, `sha256`), `Content-MD5`, and part checksums in
+CompleteMultipartUpload. Mismatches fail before any row or object is committed.
+
+Stock PocketBase imposes two relevant limits. Its router wraps every request body in a re-readable buffer
+(up to 16 MiB in memory, then a temporary file), so a large request is already copied once before hooks see it.
+Its JSVM has no native incremental SHA-256/CRC API; to keep large objects practical, full-file and signed-chunk
+hashes use the OS's standard `sha256sum`/`sha1sum`/`md5sum`/BusyBox `crc32` or GNU `cksum -a crc32b` when
+available, falling back to a bounded pure-JS implementation (correct but much slower for very large objects).
+The Docker image (Alpine BusyBox) has these utilities. Signed-trailer chunking is rejected rather than bypassed.
+
+Local loopback measurements with the stock PocketBase 0.43.1 binary (4 vCPU host, 1 GiB object, independent
+SigV4 client): idle RSS 52 MiB; 64 MiB signed PUT 95 MiB/s and GET 577 MiB/s; four concurrent 32 MiB signed
+PUTs peaked at 236 MiB RSS with table list API p50 6 ms / p95 14 ms; 1 GiB signed PUT took 26 s (39 MiB/s),
+GET 0.71 s (1.4 GiB/s) at ~100 MiB RSS. Measured on one host, not a guarantee.
+
+Compatibility tested with real AWS CLI 1.46, Rclone 1.76 (forced multipart 5 MiB and a 150 MiB multipart
+object), Restic 0.19 (init/backup/check/restore through the root endpoint), boto3 1.45 `when_supported`
+checksums and the independent SigV4 test client, including tampered payload/chunk/trailer/checksum failures,
+permission isolation, interrupted-upload cleanup and table API responsiveness during transfers.
 
 ## Tests
 

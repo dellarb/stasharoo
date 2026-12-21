@@ -22,7 +22,7 @@ function checked(app,r,f){
 function parse(b){
  if(!b||typeof b!=="object"||Array.isArray(b))a.fail(422,"Invalid file configuration")
  const cfg={}
- if("max_size" in b){if(!Number.isSafeInteger(b.max_size)||b.max_size<1||b.max_size>20971520)a.fail(422,"Invalid max size");cfg.max_size=b.max_size}
+ if("max_size" in b){if(!Number.isSafeInteger(b.max_size)||b.max_size<1||b.max_size>1073741824)a.fail(422,"Invalid max size");cfg.max_size=b.max_size}
  if("mime_types" in b){if(!Array.isArray(b.mime_types)||b.mime_types.length>50||b.mime_types.some(x=>typeof x!=="string"||!(/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/).test(x)))a.fail(422,"Invalid MIME list");cfg.mime_types=[...new Set(b.mime_types)]}
  if("extensions" in b){if(!Array.isArray(b.extensions)||b.extensions.length>50||b.extensions.some(x=>typeof x!=="string"||!(/^[a-z0-9]{1,12}$/).test(x)))a.fail(422,"Invalid extension list");cfg.extensions=[...new Set(b.extensions)]}
  return cfg

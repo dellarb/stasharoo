@@ -42,12 +42,14 @@ function verify(req,lookup,now=Date.now(),equal=(x,y)=>x===y){
   const c=String(credential||"").split("/");if(c.length!==5||c[3]!=="s3"||c[4]!=="aws4_request"||c[1]!==String(amzDate).slice(0,8))err(403,"AuthorizationHeaderMalformed","Malformed credential scope")
   const secret=lookup(c[0]);if(!secret)err(403,"InvalidAccessKeyId","The access key ID does not exist or is not enabled")
   const names=String(signedHeaders||"").split(";");if(!names.includes("host")||names.some(n=>!n||n!==n.toLowerCase()))err(403,"AccessDenied","host must be a signed header")
+  if(!presigned&&!names.includes("x-amz-content-sha256"))err(403,"AccessDenied","x-amz-content-sha256 must be a signed header")
   const headers=names.map(n=>n+":"+String(n==="host"?req.host:req.header(n)).trim().replace(/\s+/g," ")+"\n").join("")
   const canonicalPath="/"+req.path.split("/").slice(1).map(s=>enc(s)).join("/")
   const canonical=[req.method,canonicalPath,canonicalQuery(req.rawQuery,presigned?"X-Amz-Signature":null),headers,names.join(";"),payload].join("\n")
   const scope=c.slice(1).join("/"),toSign="AWS4-HMAC-SHA256\n"+amzDate+"\n"+scope+"\n"+z.sha256(utf8(canonical))
   let key=utf8("AWS4"+secret);for(const part of [c[1],c[2],"s3","aws4_request"])key=hmac(key,utf8(part))
-  if(!equal(hex(hmac(key,utf8(toSign))),String(signature).toLowerCase()))err(403,"SignatureDoesNotMatch","The request signature we calculated does not match the signature you provided")
-  return {accessKey:c[0],region:c[2],presigned,payload,amzDate,signed:names}
+  const sigHex=hex(hmac(key,utf8(toSign)))
+  if(!equal(sigHex,String(signature).toLowerCase()))err(403,"SignatureDoesNotMatch","The request signature we calculated does not match the signature you provided")
+  return {accessKey:c[0],region:c[2],presigned,payload,amzDate,signed:names,signature:String(signature).toLowerCase(),signingKey:key,scope}
 }
 module.exports={verify,hmac,utf8,hex,sha,enc,dec,parseQuery,canonicalQuery,err}

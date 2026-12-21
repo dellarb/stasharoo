@@ -1,5 +1,5 @@
 const a=require(__hooks+"/app_sr_auth.js"),lib=require(__hooks+"/core_lib.js"),rt=require(__hooks+"/app_sr_routes.js")
-const defaults={max_tables_per_user:0,max_buckets_per_user:0,storage_limit_bytes:0,max_upload_bytes:20971520,history_days:0,recycle_days:30,s3_enabled:0,s3_max_object_bytes:20971520}
+const defaults={max_tables_per_user:0,max_buckets_per_user:0,storage_limit_bytes:0,max_upload_bytes:20971520,history_days:0,recycle_days:30,s3_enabled:0,s3_max_object_bytes:20971520,s3_root_endpoint:0}
 function settings(app){return {...defaults,...(lib.getMeta(app,"stasharoo_settings")||{})}}
 function requireAdmin(p){if(!p.admin)a.fail(403,"Administrator required")}
 function size(app){
@@ -42,7 +42,7 @@ function route(e,op){
  return rt.write(e,(app,p,b)=>{
   if(op==="purge"){const r=a.byId(app,"sr_resources",rt.path(e,"id"));if(!r||!a.humanOwner(p,r))a.fail(404,"Resource not found");if(b.confirm!==r.getString("slug"))a.fail(422,"Confirm using slug");return purge(app,p,r)}
   requireAdmin(p);const cfg=settings(app)
-  for(const k of Object.keys(b)){if(!Object.prototype.hasOwnProperty.call(defaults,k)||!Number.isSafeInteger(b[k])||b[k]<0)a.fail(422,"Invalid setting: "+k);if(k==="max_upload_bytes"&&(b[k]<1||b[k]>20971520))a.fail(422,"Upload cap must be 1–20 MiB");if(k==="s3_enabled"&&b[k]>1)a.fail(422,"s3_enabled must be 0 or 1");if(k==="s3_max_object_bytes"&&(b[k]<1||b[k]>134217728))a.fail(422,"S3 object cap must be 1 byte–128 MiB");if(k.endsWith("_days")&&b[k]>36500)a.fail(422,"Retention exceeds limit");cfg[k]=b[k]}
+  for(const k of Object.keys(b)){if(!Object.prototype.hasOwnProperty.call(defaults,k)||!Number.isSafeInteger(b[k])||b[k]<0)a.fail(422,"Invalid setting: "+k);if(k==="max_upload_bytes"&&(b[k]<1||b[k]>20971520))a.fail(422,"Upload cap must be 1–20 MiB");if(k==="s3_enabled"&&b[k]>1)a.fail(422,"s3_enabled must be 0 or 1");if(k==="s3_max_object_bytes"&&(b[k]<1||b[k]>1073741824))a.fail(422,"S3 object cap must be 1 byte–1 GiB");if(k==="s3_root_endpoint"&&b[k]>1)a.fail(422,"s3_root_endpoint must be 0 or 1");if(k.endsWith("_days")&&b[k]>36500)a.fail(422,"Retention exceeds limit");cfg[k]=b[k]}
   lib.setMeta(app,"stasharoo_settings",cfg);lib.audit(app,null,{id:"stasharoo_settings",email:""},"stasharoo_settings_changed",p.kind+":"+p.id);return cfg
  })
 }

@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn,spawnSync} from 'node:child_process'
-import {mkdtempSync,rmSync,readFileSync} from 'node:fs'
+import {mkdtempSync,rmSync,readFileSync,readdirSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
 import {createServer} from 'node:net'
@@ -56,6 +56,26 @@ test('canonical query sorts encoded keys and drops the signature; utf8 encodes n
  assert.equal(sig.enc("a/b c~!'()*"),'a%2Fb%20c~%21%27%28%29%2A')
  assert.deepEqual(Array.from(sig.utf8('é😀')),[0xc3,0xa9,0xf0,0x9f,0x98,0x80])
  assert.equal(sig.hex(sig.hmac(sig.utf8('key'),sig.utf8('abc'))),createHmac('sha256','key').update('abc').digest('hex'))
+})
+
+test('streaming hash module matches standard SHA-256/SHA-1/MD5 and CRC32/CRC32C vectors across chunk splits',()=>{
+ const h=loadHook('app_sr_hash.js')
+ for(const n of [0,1,3,55,56,57,63,64,65,119,120,128,1000,65537]){
+  const data=Buffer.alloc(n);for(let i=0;i<n;i++)data[i]=(i*37+11)&255
+  for(const split of [Math.max(1,n),1,7,63,64,65,4096]){
+   for(const alg of ['sha256','sha1','md5']){
+    const x=h.create(alg);for(let p=0;p<n;p+=split)x.update(data.subarray(p,Math.min(n,p+split)))
+    assert.equal(x.hex(),createHash(alg).update(data).digest('hex'),alg+' n='+n+' split='+split)
+   }
+  }
+  for(const [alg] of [['crc32'],['crc32c']]){
+   const x=h.create(alg);x.update(data)
+   if(alg==='crc32')assert.equal(x.hex(),s3.crc32(data),'crc32 n='+n)
+  }
+ }
+ {const a=h.create('crc32'),b=h.create('crc32c');a.update(Buffer.from('123456789'));b.update(Buffer.from('123456789'));assert.equal(a.hex(),'cbf43926');assert.equal(b.hex(),'e3069283')}
+ assert.equal(h.b64(Buffer.from('foobar')),'Zm9vYmFy')
+ assert.equal(h.emptySha256(),'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
 })
 
 test('aws-chunked framing produced by the test client is self-consistent',()=>{
@@ -115,7 +135,7 @@ test('runtime: S3 API over stock PocketBase — credentials, permissions, operat
   assert.equal((await anon.send('GET','/s3')).status,404)
   // settings validation
   await api(v+'/admin/settings','PATCH',{s3_enabled:2},admin,422)
-  await api(v+'/admin/settings','PATCH',{s3_max_object_bytes:134217729},admin,422)
+  await api(v+'/admin/settings','PATCH',{s3_max_object_bytes:1073741825},admin,422)
   await api(v+'/admin/settings','PATCH',{s3_enabled:1,s3_max_object_bytes:1048576},admin)
 
   // --- buckets (S3 cannot create them) and keys
@@ -256,6 +276,13 @@ test('runtime: S3 API over stock PocketBase — credentials, permissions, operat
   r=await c.send('GET','/s3/files-test',{query:'uploads='});assert.ok(s3.findAll(s3.xml(r.text),'Upload').some(u=>s3.textOf(u,'UploadId')===uploadId))
   r=await rw.client.send('PUT','/s3/files-test/mp/big.bin',{query:'partNumber=1&uploadId='+uploadId,body:part1});assert.equal(r.status,200);const e1=r.headers.get('etag')
   r=await rw.client.send('PUT','/s3/files-test/mp/big.bin',{query:'partNumber=2&uploadId='+uploadId,body:part2});const e2=r.headers.get('etag')
+  r=await rw.client.send('GET','/s3/files-test/mp/big.bin',{query:'uploadId='+uploadId});assert.equal(r.status,200);x=s3.xml(r.text)
+  assert.deepEqual(s3.findAll(x,'Part').map(p=>[Number(s3.textOf(p,'PartNumber')),Number(s3.textOf(p,'Size'))]),[[1,part1.length],[2,part2.length]])
+  r=await rw.client.send('GET','/s3/files-test/mp/big.bin',{query:'uploadId='+uploadId+'&max-parts=1'});x=s3.xml(r.text)
+  assert.equal(s3.textOf(s3.child(x,'ListPartsResult'),'IsTruncated'),'true');assert.equal(s3.textOf(s3.child(x,'ListPartsResult'),'NextPartNumberMarker'),'1')
+  r=await rw.client.send('GET','/s3/files-test/mp/big.bin',{query:'uploadId='+uploadId+'&max-parts=1&part-number-marker=1'});x=s3.xml(r.text)
+  assert.deepEqual(s3.findAll(x,'Part').map(p=>Number(s3.textOf(p,'PartNumber'))),[2])
+  r=await rw.client.send('GET','/s3/files-test/mp/missing.bin',{query:'uploadId='+uploadId});assert.equal(r.status,404);assert.equal(s3.errorOf(r.text).code,'NoSuchUpload')
   r=await rw.client.send('PUT','/s3/files-test/mp/big.bin',{query:'partNumber=10001&uploadId='+uploadId,body:part2});assert.equal(r.status,400)
   r=await ro.client.send('PUT','/s3/files-test/mp/big.bin',{query:'partNumber=1&uploadId='+uploadId,body:Buffer.from('bad')});assert.equal(r.status,403)
   // wrong etag / out of order
@@ -313,6 +340,40 @@ test('runtime: S3 API over stock PocketBase — credentials, permissions, operat
    assert.ok((await c.send('GET','/s3/files-test/dir/hello.txt')).bytes.equals(Buffer.from('from rest')))}
   r=await api(v+'/buckets/files-test/content/dir/hello.txt',undefined,undefined,admin);assert.equal(Buffer.from(r).toString(),'from rest')
 
+  // --- Integrity modes, checksums and interrupted upload cleanup
+  {const blob=Buffer.from('checksum payload')
+   const good=Buffer.from(s3.crc32(blob),'hex').toString('base64')
+   r=await c.send('PUT','/s3/files-test/checksum.txt',{headers:{'x-amz-checksum-crc32':good},body:blob});assert.equal(r.status,200)
+   r=await c.send('PUT','/s3/files-test/checksum-bad.txt',{headers:{'x-amz-checksum-crc32':Buffer.alloc(4).toString('base64')},body:blob});assert.equal(r.status,400);assert.equal(s3.errorOf(r.text).code,'BadDigest')
+   r=await c.send('PUT','/s3/files-test/md5.txt',{headers:{'content-md5':createHash('md5').update(blob).digest('base64')},body:blob});assert.equal(r.status,200)
+   r=await c.send('PUT','/s3/files-test/md5-bad.txt',{headers:{'content-md5':createHash('md5').update('other').digest('base64')},body:blob});assert.equal(r.status,400);assert.equal(s3.errorOf(r.text).code,'BadDigest')
+   r=await c.send('PUT','/s3/files-test/alg-bad.txt',{headers:{'x-amz-sdk-checksum-algorithm':'CRC64NVME'},body:blob});assert.equal(r.status,400);assert.equal(s3.errorOf(r.text).code,'InvalidRequest')
+   {const h=s3.signHeader({method:'PUT',path:'/s3/files-test/mode-bad.txt',host,headers:{'content-encoding':'aws-chunked','x-amz-decoded-content-length':String(blob.length),'content-length':String(blob.length)},payloadHash:'STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER',accessKey:rw.client.accessKey,secret:rw.client.secret})
+    r=await fetch(base+'/s3/files-test/mode-bad.txt',{method:'PUT',headers:h.headers,body:blob});assert.equal(r.status,400);assert.equal(s3.errorOf(await r.text()).code,'InvalidRequest')}
+   // interrupted upload leaves no object or temp staging directory
+   const tempDirs=()=>readdirSync(data).filter(n=>n.startsWith('s3tmp-'))
+   const before=tempDirs().length
+   const hh=s3.signHeader({method:'PUT',path:'/s3/files-test/interrupted.bin',host,headers:{'content-length':'100000'},payloadHash:'UNSIGNED-PAYLOAD',accessKey:rw.client.accessKey,secret:rw.client.secret})
+   await new Promise(res=>{let done=false;const finish=()=>{if(!done){done=true;res()}};const q=require_http().request({host:'127.0.0.1',port,method:'PUT',path:'/s3/files-test/interrupted.bin',headers:hh.headers},x=>{x.resume();x.on('end',finish)});q.on('error',finish);q.write(Buffer.alloc(1000,7));setTimeout(()=>{q.destroy();finish()},60)})
+   for(let i=0;i<30;i++){if(tempDirs().length<=before)break;await delay(100)}
+   assert.equal((await c.send('GET','/s3/files-test/interrupted.bin')).status,404)
+   assert.equal(tempDirs().length,before,'interrupted upload removes its staging directory')
+  }
+
+  // --- Root-level endpoint for clients such as restic, without breaking UI/REST
+  await api(v+'/admin/settings','PATCH',{s3_root_endpoint:1},admin)
+  {const rc=s3.client({endpoint:base,host,accessKey:rw.client.accessKey,secret:rw.client.secret})
+   r=await rc.send('PUT','/files-test/root.txt',{body:'via root'});assert.equal(r.status,200)
+   r=await rc.send('GET','/files-test/root.txt');assert.equal(r.status,200);assert.equal(r.text,'via root')
+   r=await rc.send('HEAD','/files-test/root.txt');assert.equal(r.status,200);assert.equal(Number(r.headers.get('content-length')),8)
+   r=await rc.send('GET','/files-test',{query:'list-type=2&prefix=root'});assert.deepEqual(s3.findAll(s3.xml(r.text),'Key').map(k=>k.children[0].text),['root.txt'])
+   const u=rc.presign('GET','/files-test/root.txt',{expires:60});r=await fetch(u);assert.equal(r.status,200);assert.equal(await r.text(),'via root')
+   r=await rc.send('DELETE','/files-test/root.txt');assert.equal(r.status,204)
+   assert.equal((await fetch(base+'/api/health')).status,200)
+   assert.equal((await fetch(base+'/docs')).status,200)
+   assert.equal((await fetch(base+'/tables')).status,200)}
+  await api(v+'/admin/settings','PATCH',{s3_root_endpoint:0},admin)
+
   // --- Auth failures: disabled, expired, revoked, rotated credentials
   await api(v+'/keys/'+ro.id,'PATCH',{enabled:false},admin)
   r=await ro.client.send('GET','/s3');assert.equal(r.status,403);assert.equal(s3.errorOf(r.text).code,'InvalidAccessKeyId')
@@ -369,6 +430,17 @@ test('runtime: S3 API over stock PocketBase — credentials, permissions, operat
    const h=s3.signHeader({method:'PUT',path:'/s3/files-test/trailer.txt',host,headers:{'content-encoding':'aws-chunked','x-amz-decoded-content-length':String(payload.length),'x-amz-trailer':'x-amz-checksum-crc32','content-length':String(body.length)},payloadHash:'STREAMING-UNSIGNED-PAYLOAD-TRAILER',accessKey:rot.access_key_id,secret:rot.secret_access_key})
    r=await fetch(base+'/s3/files-test/trailer.txt',{method:'PUT',headers:h.headers,body});assert.equal(r.status,200)
    r=await rotated.send('GET','/s3/files-test/trailer.txt');assert.equal(r.text,'unsigned trailer body')}
+  {const payload=Buffer.from('bad trailer body'),body=s3.unsignedTrailerBody({data:payload}),tampered=Buffer.from(body)
+   tampered[body.indexOf(payload)]^=1
+   const h=s3.signHeader({method:'PUT',path:'/s3/files-test/trailer-bad.txt',host,headers:{'content-encoding':'aws-chunked','x-amz-decoded-content-length':String(payload.length),'x-amz-trailer':'x-amz-checksum-crc32','content-length':String(tampered.length)},payloadHash:'STREAMING-UNSIGNED-PAYLOAD-TRAILER',accessKey:rot.access_key_id,secret:rot.secret_access_key})
+   r=await fetch(base+'/s3/files-test/trailer-bad.txt',{method:'PUT',headers:h.headers,body:tampered});assert.equal(r.status,400);assert.equal(s3.errorOf(await r.text()).code,'BadDigest')
+   assert.equal((await rotated.send('GET','/s3/files-test/trailer-bad.txt')).status,404)}
+  {const chunked=Buffer.alloc(100000,3),date=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'')
+   const signed=s3.signChunks({data:chunked,chunkSize:65536,accessKey:rot.access_key_id,secret:rot.secret_access_key,date,host,path:'/s3/files-test/chunk-bad.bin'})
+   const tampered=Buffer.from(signed.body);tampered[signed.body.indexOf(Buffer.alloc(16,3))]^=1
+   const raw=await new Promise((res,rej)=>{const q=require_http().request({host:'127.0.0.1',port,method:'PUT',path:'/s3/files-test/chunk-bad.bin',headers:signed.headers},x=>{const b=[];x.on('data',d=>b.push(d));x.on('end',()=>res([x.statusCode,Buffer.concat(b).toString()]))});q.on('error',rej);q.end(tampered)})
+   assert.equal(raw[0],403);assert.equal(s3.errorOf(raw[1]).code,'SignatureDoesNotMatch')
+   assert.equal((await rotated.send('GET','/s3/files-test/chunk-bad.bin')).status,404)}
  }finally{
   if(server&&server.exitCode===null){server.kill('SIGTERM');await Promise.race([new Promise(r=>server.once('exit',r)),delay(2000)])}
   rmSync(data,{recursive:true,force:true})

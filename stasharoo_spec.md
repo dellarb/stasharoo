@@ -290,6 +290,7 @@ Versioned, predictable REST JSON API for data/schema/administration, multipart f
 | `GET /recycle-bin`, `POST /recycle-bin/{id}/restore`, `DELETE /recycle-bin/{id}` | Restore/purge resources |
 | `GET/POST/PATCH/DELETE /keys...` | List/create/update/revoke keys per actor authority |
 | `POST /keys/{id}/rotate` | Rotate key secret |
+| `GET/POST /inbound`, `PATCH/DELETE /inbound/{id}`, `POST /inbound/{id}/rotate` | Inbound webhook sources ([§11.3](#113-inbound-webhooks)) |
 | `GET/PATCH /admin/settings`, `/admin/usage`, `/admin/users...` | App administration, integrate PBB |
 | `GET /openapi.json`, `/docs`, `/SKILL.md` | OpenAPI, interactive docs and agent instructions |
 
@@ -322,7 +323,16 @@ curl "$STASHAROO_URL/api/v1/tables/cost-centres/rows?filter=code.eq.4100" \
 
 Examples use fictional data. The Gatemate key needs only read on this table; the provisioning key needs tables.create and sufficient resource grants. Ordinary keys cannot mint the Gatemate key; a human with appropriate authority or an admin key must issue it.
 
-### 11.3 Documentation and errors
+### 11.3 Inbound webhooks
+
+Append-only JSON capture into ordinary tables; not outbound webhooks or a workflow engine. Setup lives under Inbound; captured rows are normal rows with normal views, access, history and retention.
+
+- **Source:** name, table (existing compatible, or a new one), optional mapping `{from: "a.b.0", to: column}`, pause, *Log failed deliveries* (default off) and a rotatable credential that can only insert. Several sources may share a table. Credential: header `X-Stasharoo-Inbound-Key` (default, `POST /inbound/v1/{source}`) or a secret URL (`POST /inbound/v1/{source}/{secret}`) for senders that cannot set headers. Request logs show the path with the secret redacted.
+- **Table columns** added by setup after a preview: `payload` (json), `source`, `received_at`, `note` (mapping warning or failure reason), `idempotency_key`, and `status` (`received`/`failed`) when failure logging is on. Mappings only fill existing columns; incoming JSON never creates columns. A table is compatible only if capture still succeeds with every mapping failing: required columns need valid defaults, no unique non-generated columns, no clashing capture column types.
+- **Capture:** JSON up to 256 KiB (413 above, 400 for invalid JSON, 401 unauthenticated and never logged, 423 paused). The response (201 `{id}`) follows commit. A bad mapping saves the payload with column defaults/empty values and a `note`; the row is still `received`. `Idempotency-Key` (≤200 printable ASCII): per source, same key and payload returns 200 with the original id, a different payload returns 409; concurrent retries create one row.
+- **Failure logging:** when on, authenticated failures (invalid JSON, oversized, key conflict, storage error) save a `failed` row with source, time and a fixed short reason; bodies, credentials and URLs are never stored. The error response carries `logged: true|false`. When off, only the HTTP error is returned. Exact retries are not failures.
+
+### 11.4 Documentation and errors
 
 Generate OpenAPI, interactive docs, per-resource examples and a downloadable agent `SKILL.md` from a consistent contract. Generic documentation may be publicly readable, but personalised schema/examples/permission discovery must be authorised. No real credentials in examples. Skill explains discovery, authentication, grants, schema, CRUD, imports, rollback, limits, error handling and destructive confirmation; no MCP server or dedicated SDKs in V1.
 

@@ -1,6 +1,7 @@
 import { Navigate } from 'react-router'
 import { createElement } from 'react'
 import { TablesPage, BucketsPage, ResourcePage, KeysPage, TrashPage, DocsPage } from './app/pages/Stasharoo'
+import { InboundPage } from './app/pages/StasharooInbound'
 import { ActivityPage, AdminPage } from './app/pages/StasharooExtras'
 import { signInText } from './app/pages/SignInNote'
 import type { AppDefinition } from './core/lib/types'
@@ -13,6 +14,7 @@ export const app:AppDefinition={
   nav:[
     {to:'/tables',label:'Tables',icon:'table'},
     {to:'/buckets',label:'Files',icon:'grid'},
+    {to:'/inbound',label:'Inbound',icon:'download'},
     {to:'/keys',label:'API keys',icon:'key'},
     {to:'/activity',label:'Activity',icon:'clock'},
     {to:'/storage-settings',label:'Storage & retention',icon:'settings',minRole:'admin'},
@@ -21,7 +23,7 @@ export const app:AppDefinition={
   ],
   routes:[
     {path:'tables',component:TablesPage},{path:'buckets',component:BucketsPage},
-    {path:'resources/:kind/:ref',component:ResourcePage},{path:'keys',component:KeysPage},
+    {path:'resources/:kind/:ref',component:ResourcePage},{path:'keys',component:KeysPage},{path:'inbound',component:InboundPage},
     {path:'activity',component:ActivityPage},{path:'storage-settings',component:AdminPage,minRole:'admin'},{path:'recycle-bin',component:TrashPage},{path:'api-docs',component:DocsPage},
   ],
 }

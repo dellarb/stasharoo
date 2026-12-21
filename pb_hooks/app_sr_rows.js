@@ -17,7 +17,7 @@ function validate(c,v){
   if(c.type==="file")a.fail(422,"Use the attachment endpoint")
   if(c.type==="multiple_select"&&(!Array.isArray(v)||v.some(x=>!c.values.includes(x))))a.fail(422,"Invalid choices: "+c.key)
   if(c.type==="single_select"&&!c.values.includes(v)&&v!=="")a.fail(422,"Invalid choice: "+c.key)
-  if(JSON.stringify(v).length>262144)a.fail(413,"Cell too large")
+  if((c.type==="json"&&typeof v==="string"?v.length:JSON.stringify(v).length)>262144)a.fail(413,"Cell too large")
   return v
 }
 function mutate(app,p,r,op,id,b,batch="",restore=false){
@@ -87,4 +87,4 @@ function query(e,app,p,r){
   if(selected&&selected.some(x=>!fields.concat(meta).includes(x)))a.fail(422,"Unknown field")
   return {page,limit,has_more:rows.length>limit,rows:rows.slice(0,limit).map(row=>{const full=snapshot(r,row);if(!selected)return full;const out={id:full.id,_revision:full._revision};for(const k of selected)out[k]=full[k];return out})}
 }
-module.exports={snapshot,dataOnly,rowBy,mutate,bulk,upsert,query,idRevision}
+module.exports={validate,uuid,snapshot,dataOnly,rowBy,mutate,bulk,upsert,query,idRevision}

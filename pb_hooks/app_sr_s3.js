@@ -198,6 +198,7 @@ function multipart(e,app,p,r,path,q,au,method){
   if(method==="DELETE"){tx(e,t=>dropUpload(t,upload(t,id,r,path)));return e.noContent(204)}
   if(method==="PUT"){
     const n=Number(q.partNumber);if(!Number.isInteger(n)||n<1||n>10000)err(400,"InvalidArgument","Part number must be between 1 and 10000")
+    a.requirePerm(app,p,r,"create")
     const max=limit(app,r),have=a.list(app,"sr_s3_parts","upload = {:u}",{u:u.id},"",10001),used=have.filter(x=>x.getInt("number")!==n).reduce((s,x)=>s+x.getInt("size"),0)
     const data=readBody(e,au,max-used);admin.enforceGrowth(app,data.length)
     const etag=a.secret();tx(e,t=>a.save(t,"sr_s3_parts",{upload:u.id,number:n,size:data.length,etag,blob:$filesystem.fileFromBytes(data,"part")},a.first(t,"sr_s3_parts","upload = {:u} && number = {:n}",{u:u.id,n})||undefined))
@@ -220,6 +221,8 @@ function handle(e){
     if(!admin.settings(app).s3_enabled)return e.string(404,"S3 API is not enabled")
     e.response.header().set("x-amz-request-id",rid)
     const au=authenticate(e,app),p=au.principal,name=e.request.pathValue("bucket"),raw=e.request.pathValue("key"),q=sig.parseQuery(e.request.url.rawQuery)
+    // A body-less request must declare the empty-body hash; a hex hash for bytes the method cannot carry is refused.
+    if(method!=="PUT"&&method!=="POST"&&/^[a-f0-9]{64}$/.test(au.payload)&&au.payload!=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")err(400,"XAmzContentSHA256Mismatch","The provided x-amz-content-sha256 header does not match the computed value")
     if(!name)return listBuckets(e,app,p)
     if(!raw&&method==="PUT"&&!a.first(app,"sr_resources","kind = 'buckets' && slug = {:s} && trashed_at = ''",{s:name}))err(403,"AccessDenied","Buckets are created in Stasharoo, not through the S3 API")
     const r=bucketOf(app,p,name)

@@ -50,17 +50,20 @@ Supported: ListBuckets, HeadBucket, GetBucketLocation, ListObjects v1/v2 (prefix
 GET/PUT. Keys use Stasharoo path rules (max 24 segments, no `%`, `\`, control characters, `.`/`..` or empty
 segments); parent folders are created implicitly and empty folders are not listed. ETags are opaque (not MD5).
 Not supported: creating/deleting buckets (do it in Stasharoo), versioning, ACLs, tagging, policies, ListParts,
-anonymous access, virtual-hosted style. Restic cannot use a `/s3` path prefix (it reads the first path segment as
-the bucket); front the API with a reverse proxy that maps `/{bucket}/...` to `/s3/{bucket}/...`.
+anonymous access, virtual-hosted style. Clients that cannot take a path prefix in the endpoint (restic reads the
+first path segment as the bucket, so `https://HOST/s3` is seen as bucket `s3`) cannot be pointed at `/s3` directly;
+a reverse proxy that rewrites the path must also re-sign the request (the path is part of the SigV4 signature).
 Every S3 write is audited like REST (`via: "s3"` in the event delta, actor `key:<id>`).
 
 ## Tests
 
 ```sh
 bash scripts/package.sh
-node --test tests/app.stasharoo.test.mjs
-PB_BIN=/path/to/pocketbase RELEASE_DIR="$PWD/release" node --test tests/app.stasharoo-runtime.test.mjs
+node --test tests/app.stasharoo.test.mjs tests/app.stasharoo-s3.test.mjs
+PB_BIN=/path/to/pocketbase RELEASE_DIR="$PWD/release" node --test tests/app.stasharoo-runtime.test.mjs tests/app.stasharoo-s3.test.mjs
 ```
+
+The S3 tests run their unit part everywhere and the PocketBase runtime part only with `PB_BIN`; the boto3 section also runs when `S3_PYTHON` (or `python3`) can import boto3.
 
 The inherited core tests are present but may assume the example app; review and run against the Stasharoo configuration. No automatic CI workflow is enabled in this initial import.
 

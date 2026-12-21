@@ -359,3 +359,12 @@ input[type=file]::file-selector-button:hover{background:var(--accent-tint);borde
 .sr-dialog.sr-dialog-wide{width:min(44rem,calc(100vw - 2rem));max-height:calc(100vh - 2rem);overflow:auto}
 .sr-dialog .sr-form{border:0;box-shadow:none;padding:0;margin:0;background:none}
 .sr-dialog pre{max-height:14rem;overflow:auto}
+/* Dialog hierarchy: the name/label field is the hero, top-left under a quiet title; everything else is subordinate. */
+.sr-dialog .sr-form{gap:14px 20px}
+.sr-dialog .sr-form>h2{font-size:.9375rem;font-weight:600;color:var(--ink-3);letter-spacing:0}
+.sr-dialog .sr-form>.sr-primary{grid-column:1/-1;gap:8px;font-size:.75rem;font-weight:500;color:var(--ink-3);margin-bottom:6px}
+.sr-dialog .sr-form>.sr-primary>input{font-size:1.5rem;line-height:1.2;font-weight:650;min-height:3.5rem;padding:0 14px;color:var(--ink);letter-spacing:-.01em}
+.sr-dialog .sr-form label:not(.sr-primary):not(.sr-check){font-size:.75rem;font-weight:500;color:var(--ink-3)}
+.sr-dialog .sr-form label:not(.sr-primary)>input:not([type=checkbox]),.sr-dialog .sr-form label:not(.sr-primary)>select,.sr-dialog .sr-form label:not(.sr-primary)>textarea{font-size:.875rem;min-height:2.25rem;color:var(--ink-2)}
+.sr-dialog .sr-form .sr-group>legend,.sr-dialog .sr-form .sr-group>summary{font-size:.75rem;font-weight:600;color:var(--ink-3)}
+.sr-dialog .sr-form .sr-check{font-size:.875rem;font-weight:400;color:var(--ink-2)}

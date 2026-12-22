@@ -35,4 +35,5 @@ release.tar.gz*
 stasharoo-*.tar.gz*
 .cache/
 
-/frontend/vendor/fflate/.archive-build/
+# Compiled from frontend/vendor/fflate by `npm run build`
+/pb_hooks/vendor/

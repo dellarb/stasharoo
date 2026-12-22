@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type {ClipboardEvent,KeyboardEvent,ReactNode} from 'react'
 import {Notice} from '../../core/ui/Parts'
-import {json} from './StasharooExtras'
+import {json} from './api'
 import {ask,SortIcon} from './ui'
 import {ColumnDialog,DeleteColumnDialog} from './StasharooForms'
 export type Column={id:string;key:string;type:string;label:string;required:boolean;unique:boolean;indexed?:boolean;generated?:string;values?:string[];min?:number;max?:number;default?:unknown;max_size?:number;max_files?:number;mime_types?:string[]}

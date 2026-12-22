@@ -1,9 +1,13 @@
 const a=require(__hooks+"/app_sr_auth.js"),lib=require(__hooks+"/core_lib.js"),rt=require(__hooks+"/app_sr_routes.js")
 const MAX_FILE=1073741824
-// One bucket file/object ceiling for REST and S3. max_upload_bytes and s3_max_object_bytes are retained only as
-// legacy per-API caps that tighten it for settings saved before the ceilings were unified.
+// One bucket file/object ceiling for REST and S3. Table attachments and archive imports keep a fixed 20 MiB cap.
+const ATTACHMENT_MAX=20971520
 const defaults={max_file_bytes:268435456,max_tables_per_user:0,max_buckets_per_user:0,storage_limit_bytes:0,history_days:0,recycle_days:30,s3_enabled:0,s3_root_endpoint:0}
-function settings(app){return {...defaults,...(lib.getMeta(app,"stasharoo_settings")||{})}}
+function settings(app){
+ const saved=lib.getMeta(app,"stasharoo_settings")||{},out={...defaults}
+ for(const k of Object.keys(defaults))if(k in saved)out[k]=saved[k]
+ return out
+}
 function requireAdmin(p){if(!p.admin)a.fail(403,"Administrator required")}
 function size(app){
  const fs=app.newFilesystem();let total=0;try{for(const f of fs.list("")){total+=Number(f.size)||0}}finally{fs.close()}
@@ -21,11 +25,8 @@ function enforceGrowth(app,bytes){
  if(cap){const current=size(app).total_bytes,reserve=Math.max(65536,Math.ceil(bytes*2));if(current+reserve>cap)a.fail(409,"Storage quota would be exceeded")}
 }
 // Keep archive imports and table attachments on their previous limit.
-function uploadLimit(app){return settings(app).max_upload_bytes||20971520}
-function objectLimit(app,r,s3=false){
- const cfg=a.json(r,"file_config",{}),opts=settings(app)
- return Math.min(opts.max_file_bytes,(s3?opts.s3_max_object_bytes:opts.max_upload_bytes)||Infinity,cfg.max_size||Infinity)
-}
+function uploadLimit(){return ATTACHMENT_MAX}
+function objectLimit(app,r){return Math.min(settings(app).max_file_bytes,a.json(r,"file_config",{}).max_size||Infinity)}
 
 function purge(app,p,r){
  if(!r||!r.getString("trashed_at")||!a.humanOwner(p,r))a.fail(404,"Resource not found")
@@ -34,7 +35,9 @@ function purge(app,p,r){
  // integration tests must validate filesystem/transaction failure recovery.
  app.delete(c)
  for(const d of a.list(app,"sr_outbound","resource = {:r}",{r:r.id}))require(__hooks+"/app_sr_outbound.js").remove(app,d)
- for(const name of ["sr_grants","sr_shares","sr_events","sr_inbound"]){for(const row of a.list(app,name,"resource = {:r}",{r:r.id}))app.delete(row)}
+ // History can be large: delete it in one statement instead of loading every record.
+ app.db().newQuery("DELETE FROM sr_events WHERE resource = {:r}").bind({r:r.id}).execute()
+ for(const name of ["sr_grants","sr_shares","sr_inbound"]){for(const row of a.list(app,name,"resource = {:r}",{r:r.id}))app.delete(row)}
  for(const row of a.list(app,"sr_counters","counter_key ~ {:k}",{k:r.id})){const k=row.getString("counter_key");if(k.startsWith("retired:"+r.id+":")||k.startsWith("sequence:"+r.id+":"))app.delete(row)}
  lib.audit(app,null,{id:r.id,email:""},"stasharoo_resource_purged",p.kind+":"+p.id+" "+r.getString("kind"))
  app.delete(r);return {purged:true,id:r.id}
@@ -54,13 +57,6 @@ function route(e,op){
   requireAdmin(p);const cfg=settings(app)
   for(const [k,value] of Object.entries(b)){
    if(!Number.isSafeInteger(value)||value<0)a.fail(422,"Invalid setting: "+k)
-   if(k==="max_upload_bytes"||k==="s3_max_object_bytes"){
-    const max=k==="max_upload_bytes"?20971520:MAX_FILE
-    if(value>max)a.fail(422,"File size limit must be 0–"+max+" bytes")
-    if(value)cfg[k]=value
-    else delete cfg[k]
-    continue
-   }
    if(!Object.prototype.hasOwnProperty.call(defaults,k))a.fail(422,"Invalid setting: "+k)
    if(k==="max_file_bytes"&&(value<1||value>MAX_FILE))a.fail(422,"Invalid file size limit")
    if((k==="s3_enabled"||k==="s3_root_endpoint")&&value>1)a.fail(422,k+" must be 0 or 1")
@@ -80,18 +76,40 @@ function cleanup(app){
  }
  if(cfg.history_days>0){
   const cutoff=new Date(now-cfg.history_days*86400000).toISOString().replace("T"," ")
-  app.runInTransaction(tx=>{const events=a.list(tx,"sr_events","created < {:cutoff}",{cutoff},"cursor",200);for(const event of events){const r=event.getString("resource"),cursor=event.getInt("cursor"),key="history_floor:"+r,rec=a.first(tx,"sr_counters","counter_key = {:k}",{k:key});a.save(tx,"sr_counters",{counter_key:key,value:Math.max(cursor,rec?rec.getInt("value"):0)},rec);tx.delete(event)}})
+  const stop=Date.now()+20000
+  while(Date.now()<stop&&prune(app,cutoff)){}
  }
+}
+// Removes the oldest expired events, always a cursor prefix that ends on a batch boundary. That keeps
+// every later event (and whole batches) available, so recent changes stay reversible.
+function prune(app,cutoff){
+ let removed=false
+ app.runInTransaction(tx=>{
+  const events=a.list(tx,"sr_events","created < {:cutoff}",{cutoff},"cursor",1000)
+  if(!events.length)return
+  const last=events[events.length-1],batch=last.getString("batch")
+  let boundary=last.getInt("cursor")
+  if(batch)boundary=Math.max(boundary,a.list(tx,"sr_events","batch = {:b}",{b:batch},"-cursor",1)[0].getInt("cursor"))
+  const floors=arrayOf(new DynamicModel({resource:"",cursor:0}))
+  tx.db().newQuery("SELECT resource, MAX(cursor) AS cursor FROM sr_events WHERE cursor <= {:b} GROUP BY resource").bind({b:boundary}).all(floors)
+  for(const f of floors){
+   const key="history_floor:"+f.resource,rec=a.first(tx,"sr_counters","counter_key = {:k}",{k:key})
+   a.save(tx,"sr_counters",{counter_key:key,value:Math.max(f.cursor,rec?rec.getInt("value"):0)},rec)
+  }
+  tx.db().newQuery("DELETE FROM sr_events WHERE cursor <= {:b}").bind({b:boundary}).execute()
+  removed=true
+ })
+ return removed
 }
 function activity(e){
  return rt.read(e,(app,p)=>{
   const q=e.request.url.query(),after=Number(q.get("after")||0);if(!Number.isSafeInteger(after)||after<0)a.fail(422,"Invalid cursor")
-  const filter=["cursor > {:after}"],params={after}
+  const desc=q.get("order")==="desc",filter=["cursor "+(desc?(after?"<":">"):">")+" {:after}"],params={after}
   for(const k of ["actor","operation","batch","resource"]){const v=q.get(k);if(v){if(v.length>100)a.fail(422,"Invalid filter");filter.push(k+" = {:"+k+"}");params[k]=v}}
-  const block=a.list(app,"sr_events",filter.join(" && "),params,"cursor",500),out=[]
+  const block=a.list(app,"sr_events",filter.join(" && "),params,desc?"-cursor":"cursor",500),out=[]
   for(const ev of block){const r=a.byId(app,"sr_resources",ev.getString("resource"));if(!r||r.getString("trashed_at"))continue;const have=a.effective(app,p,r);if(!have.includes("read"))continue
    if(["access_changed","share_issued","share_revoked","publication_changed"].includes(ev.getString("operation"))&&!have.includes("control_access"))continue
-   out.push({id:ev.id,resource:r.id,resource_name:r.getString("label"),kind:r.getString("kind"),actor:ev.getString("actor"),operation:ev.getString("operation"),cursor:ev.getInt("cursor"),record_id:ev.getString("record_id"),created:ev.getString("created"),delta:a.json(ev,"delta",{})})
+   out.push({id:ev.id,resource:r.id,resource_name:r.getString("label"),kind:r.getString("kind"),actor:ev.getString("actor"),actor_name:a.actorName(app,ev.getString("actor")),operation:ev.getString("operation"),cursor:ev.getInt("cursor"),record_id:ev.getString("record_id"),created:ev.getString("created"),delta:a.json(ev,"delta",{})})
   }
   return {events:out,next_cursor:block.length?block[block.length-1].getInt("cursor"):after,has_more:block.length===500}
  })

@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {Notice} from '../../core/ui/Parts'
-import {json} from './StasharooExtras'
+import {json} from './api'
 import {AutoId} from './AutoId'
 import {keyify} from './slug'
 import type {Column} from './StasharooGrid'

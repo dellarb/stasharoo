@@ -18,7 +18,7 @@ test('all application hooks and migrations parse',()=>{
  }
 })
 test('checksum standard vectors and binary equivalence',()=>{
- const z=load('app_sr_archive.js')
+ const hash=load('app_sr_hash.js'),z=load('app_sr_archive.js',p=>p.includes('hash')?hash:{fail})
  for(const bytes of [Buffer.alloc(0),Buffer.from('abc'),Buffer.from([0,255,128,10,0]),Buffer.alloc(1000,129)])assert.equal(z.sha256(bytes),createHash('sha256').update(bytes).digest('hex'))
  assert.equal(z.crc(Buffer.from('123456789')),0xcbf43926)
 })
@@ -59,7 +59,7 @@ test('API contract has unique operation IDs and no credential examples',()=>{
  assert.ok(spec.paths['/api/v1/tables/{ref}/rows/upsert'].post)
 })
 test('ZIP and XLSX roundtrip using compiled pinned vendor',()=>{
- const require=createRequire(import.meta.url),vendor=require(join(root,'frontend/vendor/fflate/.archive-build/index.js'))
+ const require=createRequire(import.meta.url),vendor=require(join(root,'pb_hooks/vendor/fflate/index.js'))
  const z=load('app_sr_archive.js',p=>p.includes('vendor')?vendor:{fail})
  const encoded=z.encode({'folder/a.txt':Buffer.from('hello')})
  assert.equal(Buffer.from(z.decode(encoded)['folder/a.txt']).toString(),'hello')

@@ -135,8 +135,8 @@ test('runtime: S3 API over stock PocketBase — credentials, permissions, operat
   assert.equal((await anon.send('GET','/s3')).status,404)
   // settings validation
   await api(v+'/admin/settings','PATCH',{s3_enabled:2},admin,422)
-  await api(v+'/admin/settings','PATCH',{s3_max_object_bytes:1073741825},admin,422)
-  await api(v+'/admin/settings','PATCH',{s3_enabled:1,s3_max_object_bytes:1048576},admin)
+  await api(v+'/admin/settings','PATCH',{max_file_bytes:1073741825},admin,422)
+  await api(v+'/admin/settings','PATCH',{s3_enabled:1,max_file_bytes:1048576},admin)
 
   // --- buckets (S3 cannot create them) and keys
   await api(v+'/buckets','POST',{slug:'files-test',name:'Files'},admin)

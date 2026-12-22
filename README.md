@@ -1,8 +1,8 @@
 # Stasharoo
 
-API-first tables and file buckets for humans and agents. Built on PocketBase Base and deployable to Esky or standalone, without additional runtime services.
+API-first tables and file buckets for humans and agents. Built on PocketBase Base and deployable standalone (Docker or a stock PocketBase binary) or to Esky (a host that runs PocketBase apps from a release archive), without additional runtime services.
 
-**Development / not production ready.** The complete target is [stasharoo_spec.md](stasharoo_spec.md). See [implementation status](docs/implementation-status.md) for the actual feature and test status. Do not use real personnel or confidential data until the runtime and isolation tests pass.
+**Beta. Not yet accepted for production.** The complete target is [stasharoo_spec.md](stasharoo_spec.md). See [implementation status](docs/implementation-status.md) for what has and has not been tested, and [the architecture audit](audit-architecture.md). Keep real personnel or confidential data out until you have accepted those gaps.
 
 ## Standalone
 
@@ -14,7 +14,42 @@ cp data.env.example data/app.env
 docker compose up --build -d
 ```
 
+The Compose service is `pocketbase`, matching the commands in [production docs](docs/production.md). If you started an earlier copy (service `stasharoo`), run `docker compose up --build -d --remove-orphans` once.
+
 The example publishes to 127.0.0.1:8095. Put an HTTPS reverse proxy in front of it for remote access; configure the public origin and restrict native /_/ access. The only persistent mount is ./data. For bare PocketBase see [PBB documentation](docs/pocketbase-base.md).
+
+## Backup and restore
+
+Everything is in `./data`, including `app.env`. Stop, copy, start; `set -e` makes a failed copy stop the script instead of looking like success:
+
+```sh
+(set -e
+ docker compose stop pocketbase
+ tar czf "backup-$(date +%Y%m%d-%H%M%S).tgz" data
+ docker compose start pocketbase)
+```
+
+If it fails, the service is still stopped: fix the cause, then `docker compose start pocketbase`. Restore by moving `data` aside, extracting the archive and running `docker compose up -d`. More options are in [production docs](docs/production.md).
+
+**Secrets.** S3 secrets and outbound webhook tokens are encrypted with `PB_ENCRYPTION_KEY` (when it is 32 characters; without it they are stored as plain text). Rows and files are not encrypted. A backup that contains `app.env` also contains the key, so store backups encrypted and access-controlled. Changing the key makes the stored S3 secrets and webhook tokens unusable: rotate them in the UI afterwards.
+
+## How data behaves
+
+- **Numbers have no empty state.** A blank number is stored as 0, and a "required" number accepts 0. Use a text column if "unknown" must differ from zero.
+- **Booleans** likewise: blank imports as false. Imports warn about both.
+- **Dates** are `YYYY-MM-DD`; optional dates may be blank and are excluded from `lt`/`le` filters. Datetimes are ISO 8601.
+- **Times in the UI** use the zone baked in at build time (`VITE_TIMEZONE`, default `Australia/Perth`; the Docker build argument of the same name).
+- **Do not edit data in `/_/`.** The PocketBase dashboard bypasses history, revisions, permissions and webhooks.
+
+| Limit | Value |
+|---|---|
+| Rows per import or portable package | 5,000 |
+| Existing table size for a replace import | 5,000 rows |
+| Rows per bulk or upsert request | 500 |
+| Rows per export | 50,000 (32 MB) |
+| Matching rows per aggregation | 10,000 |
+| Table attachment | 20 MiB |
+| Bucket file (REST and S3) | 256 MiB by default, set on the Storage page (up to 1 GiB) |
 
 ## Esky
 
@@ -22,21 +57,17 @@ The example publishes to 127.0.0.1:8095. Put an HTTPS reverse proxy in front of 
 bash scripts/build-esky.sh 0.0.1-dev
 ```
 
-This produces a versioned tar.gz with manifest.json and the standard PocketBase directories at the archive root. Esky must be pinned to PocketBase 0.43.1. Set PB_PUBLIC_URL, PB_ENCRYPTION_KEY, APP_ENV and initial BOOTSTRAP_ADMIN_* securely in Esky variables/secrets, then stage and activate the archive in a test app. No native sidecar or shell access at runtime. Remove bootstrap secrets after successful initial setup. See [production docs](docs/production.md).
+This produces a versioned tar.gz with manifest.json and the standard PocketBase directories at the archive root. Esky must be pinned to PocketBase 0.43.1. Set PB_PUBLIC_URL, PB_ENCRYPTION_KEY, APP_ENV and initial BOOTSTRAP_ADMIN_* securely in Esky variables/secrets, then stage and activate the archive in a test app. No native sidecar or shell access at runtime. Remove bootstrap secrets after successful initial setup. Activation on a real Esky host has not been tested. See [production docs](docs/production.md).
 
-## S3-compatible API
+## S3-compatible API (experimental)
 
 An optional, path-style S3 API exposes existing buckets (bucket = bucket slug, object key = file path). It is
 off by default and uses no extra services; files written over S3, REST or the UI are the same rows.
 
 1. Enable: as an admin, `PATCH /api/v1/admin/settings {"s3_enabled":1}` (also available on the Storage page).
-   One maximum bucket file/object size applies to REST and S3: 256 MiB (268435456 bytes) by default. Bucket
-   `file_config.max_size` can lower it. Settings saved before the unified limit by an earlier release that
-   pinned `max_upload_bytes` (REST) and/or `s3_max_object_bytes` (S3) keep those values as tightening caps
-   (`0` or absent = unified limit); limits are reported in bytes in the 413/EntityTooLarge error message.
-   Set `max_file_bytes` on the Storage page or via the settings API (1 byte through 1 GiB).
-   Existing saved values, including 20 MiB, are preserved because a saved default cannot be distinguished
-   from an intentional restriction. Set a legacy field to zero to clear that restriction.
+   One maximum bucket file/object size applies to REST and S3: 256 MiB by default, 1 byte through 1 GiB
+   (`max_file_bytes`). A bucket's `file_config.max_size` can lower it. Limits are reported in bytes in the
+   413/EntityTooLarge message.
 
    REST hashes the multipart reader with `sha256sum` and saves the original file. Ordinary S3 PUTs use
    `cat` to stream to staging before verification. Install these tools for native throughput. Signed
@@ -102,13 +133,12 @@ permission isolation, interrupted-upload cleanup and table API responsiveness du
 
 ```sh
 bash scripts/package.sh
-node --test tests/app.stasharoo.test.mjs tests/app.stasharoo-s3.test.mjs
-PB_BIN=/path/to/pocketbase RELEASE_DIR="$PWD/release" node --test tests/app.stasharoo-runtime.test.mjs tests/app.stasharoo-s3.test.mjs
+bash scripts/fetch-pocketbase.sh
+export PB_BIN="$PWD/.cache/pocketbase-0.43.1/pocketbase" RELEASE_DIR="$PWD/release"
+for f in tests/app.*.test.mjs; do node --test "$f"; done
 ```
 
-The S3 tests run their unit part everywhere and the PocketBase runtime part only with `PB_BIN`; the boto3 section also runs when `S3_PYTHON` (or `python3`) can import boto3.
-
-The inherited core tests are present but may assume the example app; review and run against the Stasharoo configuration. No automatic CI workflow is enabled in this initial import.
+Run the files one at a time: several start servers and are timing sensitive. Without `PB_BIN` the runtime parts are skipped. The boto3 S3 section also needs `S3_PYTHON` (or `python3`) with boto3. The upgrade test needs full git history. [CI](.github/workflows/ci.yml) runs the same commands. The inherited `tests/core.*` suites cover the base; see [implementation status](docs/implementation-status.md).
 
 ## License
 

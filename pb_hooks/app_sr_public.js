@@ -15,7 +15,7 @@ function publication(e){
   })
 }
 function safeColumn(c){const out={id:c.id,key:c.key,label:c.label,type:c.type,required:c.required};if(c.values)out.values=c.values;return out}
-function safeRow(r,row){const out={id:row.id};for(const c of schema.columns(r)){if(c.type==="file")out[c.key]=row.getStringSlice(c.key);else if(c.type==="json")out[c.key]=a.json(row,c.key,null);else out[c.key]=row.get(c.key)}return out}
+function safeRow(r,row){const out={id:row.id};for(const c of schema.columns(r)){out[c.key]=c.type==="file"?row.getStringSlice(c.key):rows.val(row,c)}return out}
 function page(e){const q=e.request.url.query(),limit=Number(q.get("limit")||50),page=Number(q.get("page")||1);if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(page)||page<1||page>10000)a.fail(422,"Invalid page");return {limit,page}}
 function publicTable(e,op){
   return rts.response(e,()=>{headers(e);const app=e.app,r=publicResource(app,"tables",rts.path(e,"ref"))

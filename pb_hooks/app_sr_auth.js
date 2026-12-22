@@ -11,6 +11,19 @@ function byId(app,c,id){return first(app,c,"id = {:id}",{id:String(id)})}
 function save(app,c,values,r){r=r||new Record(app.findCollectionByNameOrId(c));for(const k of Object.keys(values))r.set(k,values[k]);app.save(r);return r}
 function permissions(v){if(!Array.isArray(v)||v.some(x=>!ALL.includes(x)))fail(422,"Unknown permission");return [...new Set(v)]}
 function secret(){return $security.randomStringWithAlphabet(64,"0123456789abcdef")}
+// Recoverable secrets (S3 signing keys, webhook bearer tokens) are sealed with the settings encryption key
+// when one is configured, so a copy of the database alone does not reveal them.
+const SEALED="enc1:"
+function sealKey(){const name=$app.encryptionEnv(),key=name?String($os.getenv(name)):"";return key.length===32?key:""}
+function seal(value){const key=sealKey();return value&&key?SEALED+$security.encrypt(value,key):value}
+function unseal(value){
+  if(!value.startsWith(SEALED))return value
+  try{return toString($security.decrypt(value.slice(SEALED.length),sealKey()))}catch(x){return ""}
+}
+function touch(app,k){
+  if(k.getString("last_used")&&Date.now()-Date.parse(k.getString("last_used"))<=60000)return
+  try{save(app,"sr_keys",{last_used:new Date().toISOString()},k)}catch(x){}
+}
 function principal(e,app=e.app){
   const header=String(e.request.header.get("X-Stasharoo-Key")||e.request.header.get("Authorization")||"")
   const token=header.replace(/^Bearer\s+/i,"")
@@ -19,6 +32,7 @@ function principal(e,app=e.app){
     if(!match)fail(401,"Invalid API key")
     const k=byId(app,"sr_keys",match[1])
     if(!k||!k.getBool("enabled")||(k.getString("expires")&&Date.parse(k.getString("expires"))<=Date.now())||!$security.equal(k.getString("digest"),$security.sha256(match[2])))fail(401,"Invalid API key")
+    touch(app,k)
     return {kind:"key",id:k.id,admin:k.getBool("administrator"),manager:k.getString("manager"),global:json(k,"global_grants",{}),provision:json(k,"provision",[])}
   }
   if(!e.auth||e.auth.collection().name!=="users")fail(401,"Authentication required")
@@ -54,6 +68,11 @@ function counter(app,k){const r=first(app,"sr_counters","counter_key = {:k}",{k}
 function event(app,p,r,operation,record_id,delta,batch=""){
   return save(app,"sr_events",{resource:r.id,actor:p.kind+":"+p.id,operation,record_id:record_id||"",batch,cursor:counter(app,"event_cursor"),delta})
 }
+function actorName(app,actor){
+  const i=String(actor).indexOf(":"),kind=actor.slice(0,i),x=byId(app,kind==="key"?"sr_keys":"users",actor.slice(i+1))
+  if(!x)return ""
+  return kind==="key"?x.getString("label")+" (API key)":x.getString("full_name")||x.getString("email")
+}
 function describe(app,p,r){return {id:r.id,kind:r.getString("kind"),slug:r.getString("slug"),name:r.getString("label"),description:r.getString("description"),owner:r.getString("owner"),schema_revision:r.getInt("schema_revision"),permissions:effective(app,p,r),public_read:r.getBool("public_read"),public_list:r.getBool("public_list"),trashed_at:r.getString("trashed_at"),file_config:json(r,"file_config",{}),public_cache_seconds:r.getInt("public_cache_seconds")}}
 function keyInfo(k){return {id:k.id,s3:!!k.getString("s3_secret"),name:k.getString("label"),manager:k.getString("manager"),enabled:k.getBool("enabled"),administrator:k.getBool("administrator"),expires:k.getString("expires"),last_used:k.getString("last_used"),global:json(k,"global_grants",{}),provision:json(k,"provision",[])}}
 function keyAccess(p,k){if(!k||(!p.admin&&(p.kind!=="user"||p.id!==k.getString("manager"))))fail(404,"Key not found");if(k.getBool("administrator")&&!(p.kind==="user"&&p.admin))fail(403,"Human administrator required")}
@@ -67,4 +86,4 @@ function keyOptions(p,b,k){
   if("administrator" in b){if(!(p.admin&&p.kind==="user"))fail(403,"Human administrator required");if(typeof b.administrator!=="boolean")fail(422,"Invalid admin flag");v.administrator=b.administrator}
   return v
 }
-module.exports={ALL,fail,json,list,first,byId,save,permissions,secret,principal,effective,requirePerm,humanOwner,resource,provision,owner,grant,backing,counter,event,describe,keyInfo,keyAccess,keyOptions}
+module.exports={actorName,seal,unseal,touch,ALL,fail,json,list,first,byId,save,permissions,secret,principal,effective,requirePerm,humanOwner,resource,provision,owner,grant,backing,counter,event,describe,keyInfo,keyAccess,keyOptions}

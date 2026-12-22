@@ -4,7 +4,7 @@ const a=require(__hooks+"/app_sr_auth.js")
 const s=require(__hooks+"/app_sr_schema.js")
 const rt=require(__hooks+"/app_sr_routes.js")
 const TYPES=["row_added","row_updated"],KINDS=["webhook","feed"]
-const MAX_PENDING=500,MAX_ATTEMPTS=5,MAX_DATA=1048576,TICK_MS=58000,BACKOFF=[10000,60000,300000,1800000]
+const MAX_PENDING=500,MAX_FAILED=500,MAX_ATTEMPTS=5,MAX_DATA=1048576,TICK_MS=58000,BACKOFF=[10000,60000,300000,1800000]
 const env=k=>String($os.getenv(k)||"")
 // ---- Endpoint safety -------------------------------------------------------
 function v4(h){const m=/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);if(!m)return null;const o=m.slice(1).map(Number);return o.some((n,i)=>n>255||String(n)!==m[i+1])?null:o}
@@ -89,7 +89,7 @@ function emit(app,r,ev,op,row,after,delta){
     }
     const kind=d.getString("kind")
     if(kind==="webhook"){
-      if(app.countRecords("sr_outbound_items",$dbx.hashExp({dest:d.id}))>=MAX_PENDING){d.set("dropped",d.getInt("dropped")+1);d.set("last_failure",{at:evt.time,event_id:evt.id,error:"queue_full"});app.save(d);continue}
+      if(app.countRecords("sr_outbound_items",$dbx.hashExp({dest:d.id,failed:false}))>=MAX_PENDING){d.set("dropped",d.getInt("dropped")+1);d.set("last_failure",{at:evt.time,event_id:evt.id,error:"queue_full"});app.save(d);continue}
     }
     a.save(app,"sr_outbound_items",{dest:d.id,cursor:ev.getInt("cursor"),event_id:evt.id,payload:evt,attempts:0,next_at:0,at:Date.now()})
     if(kind==="feed")require(__hooks+"/app_sr_outbound_feed.js").trim(app,d)
@@ -108,7 +108,7 @@ function post(d,payload){
   const ip=t.ips[0],id=$security.randomStringWithAlphabet(16,"abcdefghijklmnop"),dir=$os.tempDir()
   const cfg=dir+"/sr-ob-"+id+".cfg",body=dir+"/sr-ob-"+id+".json"
   try{
-    const token=d.getString("token")
+    const token=a.unseal(d.getString("token"))
     $os.writeFile(body,JSON.stringify(payload),0o600)
     $os.writeFile(cfg,["url = "+quote("https://"+(t.bracket?"["+t.host+"]":t.host)+":"+t.port+t.path),"request = \"POST\"","header = \"Content-Type: application/json\"","header = "+quote("Idempotency-Key: "+payload.id),"header = "+quote("X-Stasharoo-Event-Id: "+payload.id),token?"header = "+quote("Authorization: Bearer "+token):"","data-binary = "+quote("@"+body)].join("\n"),0o600)
     const args=["-q","--config",cfg,"--silent","--max-time","10","--connect-timeout","5","--max-redirs","0","--proto","=https","--tlsv1.2","--noproxy","*","--output","/dev/null","--write-out","%{http_code}","--resolve",t.host+":"+t.port+":"+ip]
@@ -129,7 +129,10 @@ function attempt(app,d,item){
   const res=post(d,a.json(item,"payload",{})),now=Date.now(),n=item.getInt("attempts")+1
   if(res.ok){app.delete(item);d.set("last_success",new Date(now).toISOString());app.save(d);return true}
   if(n>=MAX_ATTEMPTS){
-    app.delete(item)
+    // Kept (bounded) so it can be replayed once the receiver is fixed.
+    item.set("attempts",n);item.set("failed",true);app.save(item)
+    const extra=app.countRecords("sr_outbound_items",$dbx.hashExp({dest:d.id,failed:true}))-MAX_FAILED
+    if(extra>0)for(const old of a.list(app,"sr_outbound_items","dest = {:d} && failed = true",{d:d.id},"cursor",extra))app.delete(old)
     d.set("failed_total",d.getInt("failed_total")+1);d.set("last_failure",{at:new Date(now).toISOString(),event_id:item.getString("event_id"),error:res.error,attempts:n});app.save(d)
   }else{item.set("attempts",n);item.set("next_at",now+backoff(n));app.save(item)}
   return false
@@ -139,7 +142,7 @@ function pass(app){
   let work=0
   for(const d of a.list(app,"sr_outbound","kind = 'webhook' && enabled = true",{},"created",100)){
     const r=a.byId(app,"sr_resources",d.getString("resource"));if(!r||r.getString("trashed_at"))continue
-    const item=a.list(app,"sr_outbound_items","dest = {:d}",{d:d.id},"cursor",1)[0]
+    const item=a.list(app,"sr_outbound_items","dest = {:d} && failed = false",{d:d.id},"cursor",1)[0]
     if(!item||item.getInt("next_at")>Date.now())continue
     attempt(app,d,item);work++
   }
@@ -160,7 +163,7 @@ function info(app,d,r){
   const o={id:d.id,kind:d.getString("kind"),name:d.getString("label"),table:{id:r.id,slug:r.getString("slug"),name:r.getString("label")},enabled:d.getBool("enabled"),events:a.json(d,"events",[]),fields:a.json(d,"fields",[]),created:d.getString("created")}
   const fail=a.json(d,"last_failure",null)
   if(d.getString("kind")==="webhook"){
-    Object.assign(o,{url:d.getString("url"),has_token:!!d.getString("token"),pending:app.countRecords("sr_outbound_items",$dbx.hashExp({dest:d.id})),failed_total:d.getInt("failed_total"),dropped:d.getInt("dropped"),last_failure:fail,last_success:d.getString("last_success")})
+    Object.assign(o,{url:d.getString("url"),has_token:!!d.getString("token"),pending:app.countRecords("sr_outbound_items",$dbx.hashExp({dest:d.id,failed:false})),replayable:app.countRecords("sr_outbound_items",$dbx.hashExp({dest:d.id,failed:true})),failed_total:d.getInt("failed_total"),dropped:d.getInt("dropped"),last_failure:fail,last_success:d.getString("last_success")})
   }else Object.assign(o,require(__hooks+"/app_sr_outbound_feed.js").info(app,d))
   return o
 }
@@ -200,12 +203,20 @@ function manage(e,op){
       const label=name(b.name)
       if(a.first(app,"sr_outbound","resource = {:r} && label = {:l}",{r:r.id,l:label}))a.fail(409,"A destination with this name already exists on the table")
       const v={kind:b.kind,resource:r.id,label,enabled:b.enabled!==false,events:parseEvents(b.events),fields:parseFields(r,b.fields),failed_total:0,dropped:0}
-      if(b.kind==="webhook"){safeTarget(b.url);v.url=b.url;v.token=b.token===undefined?"":parseToken(b.token)}
+      if(b.kind==="webhook"){safeTarget(b.url);v.url=b.url;v.token=b.token===undefined?"":a.seal(parseToken(b.token))}
       else{if("url" in b||"token" in b)a.fail(422,"Only webhooks have a URL or token");v.salt=a.secret();v.pruned_to=require(__hooks+"/app_sr_outbound_feed.js").head(app)}
       const d=a.save(app,"sr_outbound",v);a.event(app,p,r,"outbound_created","",{destination:d.id,kind:d.getString("kind"),name:label})
       return info(app,d,r)
     }
     const {d,r}=own(app,p,rt.path(e,"id")),feedMod=()=>{if(d.getString("kind")!=="feed")a.fail(422,"Only poll feeds have receivers");return require(__hooks+"/app_sr_outbound_feed.js")}
+    if(op==="replay"){
+      if(d.getString("kind")!=="webhook"||!d.getBool("enabled"))a.fail(422,"Only an active webhook can replay failed events")
+      const failed=a.list(app,"sr_outbound_items","dest = {:d} && failed = true",{d:d.id},"cursor",MAX_FAILED)
+      for(const item of failed){item.set("failed",false);item.set("attempts",0);item.set("next_at",0);app.save(item)}
+      d.set("failed_total",Math.max(0,d.getInt("failed_total")-failed.length));d.set("last_failure",null);app.save(d)
+      a.event(app,p,r,"outbound_replayed","",{destination:d.id,events:failed.length})
+      return info(app,d,r)
+    }
     if(op==="receiver_create"){const k=feedMod().mintKey(app,d,name(b.name));a.event(app,p,r,"outbound_receiver_added","",{destination:d.id,receiver:k.id,name:k.name});return k}
     if(op==="receiver_revoke"){const x=feedMod().revokeKey(app,d,rt.path(e,"key"));a.event(app,p,r,"outbound_receiver_revoked","",{destination:d.id,receiver:x.id});return x}
     if(op==="delete"){
@@ -215,9 +226,9 @@ function manage(e,op){
     if("events" in b)d.set("events",parseEvents(b.events))
     if("fields" in b)d.set("fields",parseFields(r,b.fields))
     if("url" in b){if(d.getString("kind")!=="webhook")a.fail(422,"Only webhooks have a URL");safeTarget(b.url);d.set("url",b.url)}
-    if("token" in b){if(d.getString("kind")!=="webhook")a.fail(422,"Only webhooks have a token");d.set("token",parseToken(b.token))}
+    if("token" in b){if(d.getString("kind")!=="webhook")a.fail(422,"Only webhooks have a token");d.set("token",a.seal(parseToken(b.token)))}
     if("enabled" in b){if(typeof b.enabled!=="boolean")a.fail(422,"Invalid enabled flag");d.set("enabled",b.enabled)}
-    if(b.clear_failures===true){d.set("failed_total",0);d.set("dropped",0);d.set("last_failure",null)}
+    if(b.clear_failures===true){d.set("failed_total",0);d.set("dropped",0);d.set("last_failure",null);for(const it of a.list(app,"sr_outbound_items","dest = {:d} && failed = true",{d:d.id},"",MAX_FAILED))app.delete(it)}
     if(d.getString("kind")==="feed")require(__hooks+"/app_sr_outbound_feed.js").changed(app,d)
     else if(!d.getBool("enabled"))for(const it of a.list(app,"sr_outbound_items","dest = {:d}",{d:d.id},"",100000))app.delete(it)
     app.save(d);a.event(app,p,r,"outbound_updated","",{destination:d.id,name:d.getString("label"),enabled:d.getBool("enabled")})

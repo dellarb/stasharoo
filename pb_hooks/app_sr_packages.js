@@ -1,9 +1,10 @@
 const a=require(__hooks+"/app_sr_auth.js"),s=require(__hooks+"/app_sr_schema.js"),rows=require(__hooks+"/app_sr_rows.js"),rt=require(__hooks+"/app_sr_routes.js"),z=require(__hooks+"/app_sr_archive.js"),files=require(__hooks+"/app_sr_files.js"),admin=require(__hooks+"/app_sr_admin.js")
+const MAX_RECORDS=5000
 function error(e,err){if(e.written())return;return e.json(err.status||422,{error:err.status?err.message:"Archive operation failed"})}
 function build(app,p,r,bucketOnly=false){
  a.requirePerm(app,p,r,"read")
- const kind=r.getString("kind"),defs=s.columns(r),entries=Object.create(null),records=[],c=a.backing(app,r),data=a.list(app,c.id,"id != ''",{},"id",501)
- if(data.length>500)a.fail(413,"Package limited to 500 records")
+ const kind=r.getString("kind"),defs=s.columns(r),entries=Object.create(null),records=[],c=a.backing(app,r),data=a.list(app,c.id,"id != ''",{},"id",MAX_RECORDS+1)
+ if(data.length>MAX_RECORDS)a.fail(413,"Package limited to "+MAX_RECORDS+" records")
  let total=0,fileCount=0
  function content(row,file,name){
   const b=z.stored(app,row,file,z.MAX_ARCHIVE);if((total+=b.length)>z.MAX_ARCHIVE||++fileCount>900)a.fail(413,"Archive content exceeds safe limit")
@@ -38,7 +39,7 @@ function unpack(entries){
  if(!entries["manifest.json"])a.fail(422,"Missing manifest")
  let m
  try{m=JSON.parse(z.text(entries["manifest.json"]))}catch{a.fail(422,"Invalid manifest")}
- if(!m||m.format!=="stasharoo-resource"||m.version!==1||!["tables","buckets"].includes(m.kind)||!Array.isArray(m.records)||m.records.length>500||!Array.isArray(m.columns)||m.columns.length>100)a.fail(422,"Unsupported resource package")
+ if(!m||m.format!=="stasharoo-resource"||m.version!==1||!["tables","buckets"].includes(m.kind)||!Array.isArray(m.records)||m.records.length>MAX_RECORDS||!Array.isArray(m.columns)||m.columns.length>100)a.fail(422,"Unsupported resource package")
  const used=new Set(["manifest.json"])
  function file(f){
   if(!f||typeof f.entry!=="string"||!/^files\/\d{6}$/.test(f.entry)||used.has(f.entry)||!Object.prototype.hasOwnProperty.call(entries,f.entry)||typeof f.name!=="string"||!f.name||f.name.length>255||/[\\/\x00-\x1f\x7f]/.test(f.name))a.fail(422,"Invalid file reference")
@@ -93,6 +94,6 @@ function route(e,op){
   try{let payload,name;e.app.runInTransaction(app=>{const p=a.principal(e,app),r=rt.ref(e,app,p,op==="bucketZip"?"buckets":rt.kind(e));payload=z.encode(build(app,p,r,op==="bucketZip").entries);name=r.getString("slug")+".zip"});return z.send(e,payload,name)}catch(err){return error(e,err)}
  }
  if(op==="clone")return rt.write(e,(app,p,b)=>{const source=rt.ref(e,app,p),pack=build(app,p,source);unpack(pack.entries);if(!b.slug&&!b.name)b=Object.assign({},b,{name:source.getString("label")+" copy"});return materialize(app,p,pack.manifest,pack.entries,b)})
- return rt.write(e,(app,p,b)=>{const entries=z.decode(z.upload(e)),m=unpack(entries);return materialize(app,p,m,entries,b)})
+ return rt.write(e,(app,p,b,pack)=>materialize(app,p,pack.m,pack.entries,b),()=>{const entries=z.decode(z.upload(e));return {entries,m:unpack(entries)}})
 }
 module.exports={build,unpack,materialize,route}

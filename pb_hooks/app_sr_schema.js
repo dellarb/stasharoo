@@ -1,10 +1,12 @@
 const a=require(__hooks+"/app_sr_auth.js")
 const sl=require(__hooks+"/app_sr_slug.js")
 const reserved=["id","created","updated","_revision","created_by","updated_by","revision","constructor","prototype","__proto__"]
+// Literals in PocketBase filter expressions; refused for new columns only.
+const literals=["null","true","false"]
 const types={text:"text",long_text:"text",integer:"number",decimal:"number",boolean:"bool",date:"date",datetime:"date",email:"email",url:"url",single_select:"select",multiple_select:"select",json:"json",file:"file"}
 function columns(r){return a.json(r,"columns",[])}
 function parse(c,old){
-  if(!c||typeof c!=="object"||typeof c.key!=="string"||!/^[a-z][a-z0-9_]{0,47}$/.test(c.key)||reserved.includes(c.key)||!Object.prototype.hasOwnProperty.call(types,c.type))a.fail(422,"Invalid column")
+  if(!c||typeof c!=="object"||typeof c.key!=="string"||!/^[a-z][a-z0-9_]{0,47}$/.test(c.key)||reserved.includes(c.key)||(!old&&literals.includes(c.key))||!Object.prototype.hasOwnProperty.call(types,c.type))a.fail(422,"Invalid column")
   const d={id:old?old.id:a.secret().slice(0,16),key:c.key,label:String(c.label||c.key).slice(0,200),type:c.type,required:c.required===true,unique:c.unique===true,indexed:c.indexed===true}
   if(c.generated){if(!["increment","uuid"].includes(c.generated)||(c.generated==="increment"&&c.type!=="integer")||(c.generated==="uuid"&&c.type!=="text"))a.fail(422,"Invalid generated column");d.generated=c.generated;d.unique=true}
   if(["single_select","multiple_select"].includes(c.type)){if(!Array.isArray(c.values)||!c.values.length||c.values.length>100||c.values.some(v=>typeof v!=="string"||!v||v.length>200)||new Set(c.values).size!==c.values.length)a.fail(422,"Invalid choices");d.values=c.values}

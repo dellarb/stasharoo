@@ -28,9 +28,9 @@ function authenticate(e,app){
   const au=sig.verify(req,id=>{
     const k=/^[a-z0-9]{15}$/.test(id)?a.byId(app,"sr_keys",id):null
     if(!k||!k.getBool("enabled")||!k.getString("s3_secret")||(k.getString("expires")&&Date.parse(k.getString("expires"))<=Date.now()))return null
-    key=k;return k.getString("s3_secret")
+    key=k;return a.unseal(k.getString("s3_secret"))||null
   },Date.now(),$security.equal)
-  if(!key.getString("last_used")||Date.now()-Date.parse(key.getString("last_used"))>60000)a.save(app,"sr_keys",{last_used:new Date().toISOString()},key)
+  a.touch(app,key)
   au.principal={kind:"key",id:key.id,admin:key.getBool("administrator"),manager:key.getString("manager"),global:a.json(key,"global_grants",{}),provision:a.json(key,"provision",[])}
   return au
 }

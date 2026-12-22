@@ -76,19 +76,18 @@ test('unified bucket file/object limit and bounded-memory streaming over stock P
   child=spawn(PB,['serve','--http=127.0.0.1:'+port,...dirs],{env});child.stdout.on('data',d=>log+=d);child.stderr.on('data',d=>log+=d)
   let ready=false;for(let i=0;i<100;i++){try{if((await fetch(base+'/api/health')).ok){ready=true;break}}catch{}await delay(200)}assert.ok(ready,log)
   admin=(await api('/api/collections/users/auth-with-password','POST',{identity:'admin@example.com',password:'admin-password-test'})).token
-  // Legacy caps still tighten the unified limit (and the effective limit is in the error message).
+  // One ceiling: the removed per-API settings are neither exposed nor accepted.
   const settings=await api(v+'/admin/settings',undefined,undefined,admin)
   assert.equal(settings.max_file_bytes,MAX)
-  assert.equal(settings.max_upload_bytes,undefined,'no per-API default cap is exposed any more')
+  assert.equal(settings.max_upload_bytes,undefined,'no per-API cap is exposed')
   await api(v+'/admin/settings','PATCH',{max_file_bytes:0},admin,422)
   await api(v+'/admin/settings','PATCH',{max_file_bytes:1073741825},admin,422)
+  await api(v+'/admin/settings','PATCH',{max_upload_bytes:200},admin,422)
+  await api(v+'/admin/settings','PATCH',{s3_max_object_bytes:180},admin,422)
   await api(v+'/admin/settings','PATCH',{s3_enabled:1},admin)
   await api(v+'/buckets','POST',{slug:'limits',name:'Limits'},admin)
-  await api(v+'/admin/settings','PATCH',{max_upload_bytes:200,s3_max_object_bytes:180},admin)
-  {const legacy=await restUpload('POST',v+'/buckets/limits/files',admin,201,'legacy.bin');assert.equal(legacy.status,413,JSON.stringify(legacy.body));assert.ok(legacy.body.error.includes('200 bytes'),legacy.body.error)}
   {const k=await api(v+'/keys','POST',{name:'rw'},admin);await api(v+'/buckets/limits/access/key/'+k.id,'PUT',{permissions:['read','create','update','delete']},admin);const cred=await api(v+'/keys/'+k.id+'/s3','POST',{},admin);const c=s3.client({endpoint:base+'/s3',host,accessKey:cred.access_key_id,secret:cred.secret_access_key})
-   let r=await c.send('PUT','/s3/limits/a.bin',{body:Buffer.alloc(201,1)});assert.equal(r.status,400);assert.equal(s3.errorOf(r.text).code,"EntityTooLarge");assert.match(s3.errorOf(r.text).message,/180 bytes/)
-   r=await c.send('PUT','/s3/limits/a.bin',{body:Buffer.alloc(180,1)});assert.equal(r.status,200)
+   let r=await c.send('PUT','/s3/limits/a.bin',{body:Buffer.alloc(150,1)});assert.equal(r.status,200)
    // per-bucket file_config.max_size lowers both paths and is reported
    await api(v+'/buckets/limits','PATCH',{file_config:{max_size:150}},admin)
    const limited=await restUpload('POST',v+'/buckets/limits/files',admin,151,'limited.bin')
@@ -96,8 +95,6 @@ test('unified bucket file/object limit and bounded-memory streaming over stock P
    assert.match(limited.body.error,/150 bytes/)
    r=await c.send('PUT','/s3/limits/a.bin',{body:Buffer.alloc(151,1)});assert.equal(s3.errorOf(r.text).code,'EntityTooLarge');assert.match(s3.errorOf(r.text).message,/150 bytes/)
    await api(v+'/buckets/limits','PATCH',{file_config:{}},admin)
-   // restore unified default caps
-   await api(v+'/admin/settings','PATCH',{max_upload_bytes:0,s3_max_object_bytes:0},admin)
    assert.equal((await api(v+'/admin/settings',undefined,undefined,admin)).max_file_bytes,MAX)
 
    // --- REST at the limit streams and stores; over the limit is refused with the effective limit.

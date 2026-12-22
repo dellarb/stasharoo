@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useState} from 'react'
 import {Link} from 'react-router'
 import {Notice,PageHeader} from '../../core/ui/Parts'
-import {json} from './StasharooExtras'
+import {json} from './api'
 import {ask} from './ui'
 type Mapping={from:string;to:string}
 type Source={id:string;name:string;table:{id:string;slug:string;name:string};auth:'header'|'url';paused:boolean;log_failures:boolean;mapping:Mapping[];path:string;header:string;last_received:string}

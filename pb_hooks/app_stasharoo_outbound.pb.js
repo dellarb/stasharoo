@@ -3,6 +3,7 @@ routerAdd("GET","/api/v1/outbound",e=>require(__hooks+"/app_sr_outbound.js").man
 routerAdd("POST","/api/v1/outbound",e=>require(__hooks+"/app_sr_outbound.js").manage(e,"create"))
 routerAdd("PATCH","/api/v1/outbound/{id}",e=>require(__hooks+"/app_sr_outbound.js").manage(e,"update"))
 routerAdd("DELETE","/api/v1/outbound/{id}",e=>require(__hooks+"/app_sr_outbound.js").manage(e,"delete"))
+routerAdd("POST","/api/v1/outbound/{id}/replay",e=>require(__hooks+"/app_sr_outbound.js").manage(e,"replay"))
 routerAdd("POST","/api/v1/outbound/{id}/receivers",e=>require(__hooks+"/app_sr_outbound.js").manage(e,"receiver_create"))
 routerAdd("DELETE","/api/v1/outbound/{id}/receivers/{key}",e=>require(__hooks+"/app_sr_outbound.js").manage(e,"receiver_revoke"))
 // Poll feed: the receiver's own request, authenticated only by its feed key (X-Stasharoo-Feed-Key).

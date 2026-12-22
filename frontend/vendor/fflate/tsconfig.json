@@ -9,7 +9,7 @@
     ],
     "skipLibCheck": true,
     "noCheck": true,
-    "outDir": ".archive-build",
+    "outDir": "../../../pb_hooks/vendor/fflate",
     "declaration": false
   },
   "files": [

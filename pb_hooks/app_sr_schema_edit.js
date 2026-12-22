@@ -23,6 +23,9 @@ function convert(old,next,value){
  if(next.type==="json")return value
  a.fail(422,"Unsupported conversion")
 }
+// Only type and constraint changes need every row read and re-validated.
+const MAX_VALIDATE=10000
+function constraints(old,next){return next.type!==old.type||next.required!==old.required||next.unique!==old.unique||JSON.stringify(next.values)!==JSON.stringify(old.values)||next.min!==old.min||next.max!==old.max||next.max_files!==old.max_files||next.max_size!==old.max_size||JSON.stringify(next.mime_types)!==JSON.stringify(old.mime_types)}
 function plan(app,p,r,b){
  a.requirePerm(app,p,r,"manage_structure");const old=field(r,b.field),defs=s.columns(r),op=b.operation
  if(!["update","delete"].includes(op))a.fail(422,"Invalid schema operation")
@@ -34,25 +37,31 @@ function plan(app,p,r,b){
   if(old.generated&&next.type!==old.type)a.fail(422,"Generated type is immutable")
   if("position" in changes){if(!Number.isInteger(changes.position)||changes.position<0||changes.position>=defs.length)a.fail(422,"Invalid position");order=order.filter(x=>x!==old.id);order.splice(changes.position,0,old.id)}
  }
- const c=a.backing(app,r),data=a.list(app,c.id,"id != ''",{},"id",10001);if(data.length>10000)a.fail(413,"Schema change exceeds validation scan limit")
+ const c=a.backing(app,r),total=app.countRecords(c.id),validate=op==="update"&&constraints(old,next)
+ const filled=()=>app.countRecords(c.id,$dbx.exp("[["+old.key+"]] != '' AND [["+old.key+"]] != '[]'"))
  let affected=0,seen=new Set(),bytes=0;const values=[]
- for(const row of data){
-  const value=old.type==="file"?row.getStringSlice(old.key):old.type==="json"?a.json(row,old.key,null):row.get(old.key)
-  if(old.type==="file"&&value.length&&(op==="delete"||next.type!==old.type))a.fail(409,"Remove attachments explicitly before deleting or converting the file column")
-  if(op==="delete"){if(value!==null&&value!==undefined&&value!==""&&(!Array.isArray(value)||value.length))affected++;continue}
-  const v=convert(old,next,value)
-  if(next.unique){const key=JSON.stringify(v);if(seen.has(key))a.fail(409,"Duplicate existing values for unique column");seen.add(key)}
-  if(next.required&&(v===null||v===undefined||v===""||Array.isArray(v)&&!v.length))a.fail(422,"Existing row fails required constraint: "+row.id)
-  if(next.values){const arr=Array.isArray(v)?v:[v];if(arr.some(x=>x!==""&&!next.values.includes(x)))a.fail(422,"Existing choice is not allowed: "+row.id)}
-  if(typeof v==="number"&&(next.min!==undefined&&v<next.min||next.max!==undefined&&v>next.max))a.fail(422,"Existing number outside bounds: "+row.id)
-  if(typeof v==="string"&&["text","long_text"].includes(next.type)&&(next.min!==undefined&&v.length<next.min||next.max!==undefined&&v.length>next.max))a.fail(422,"Existing text outside bounds: "+row.id)
-  if(JSON.stringify(v)!==JSON.stringify(value))affected++
-  if(next.type!==old.type){bytes+=JSON.stringify(v).length;if(bytes>16000000)a.fail(413,"Conversion exceeds safe size");values.push({id:row.id,value:v})}
+ if(op==="delete"){
+  affected=filled()
+  if(old.type==="file"&&affected)a.fail(409,"Remove attachments explicitly before deleting or converting the file column")
+ }else if(validate){
+  if(total>MAX_VALIDATE)a.fail(413,"Type and constraint changes are limited to tables of "+MAX_VALIDATE+" rows")
+  if(old.type==="file"&&next.type!==old.type&&filled())a.fail(409,"Remove attachments explicitly before deleting or converting the file column")
+  for(const row of a.list(app,c.id,"id != ''",{},"id",MAX_VALIDATE)){
+   const value=old.type==="file"?row.getStringSlice(old.key):rows.val(row,old)
+   const v=convert(old,next,value)
+   if(next.unique){const key=JSON.stringify(v);if(seen.has(key))a.fail(409,"Duplicate existing values for unique column");seen.add(key)}
+   if(next.required&&(v===null||v===undefined||v===""||Array.isArray(v)&&!v.length))a.fail(422,"Existing row fails required constraint: "+row.id)
+   if(next.values){const arr=Array.isArray(v)?v:[v];if(arr.some(x=>x!==""&&!next.values.includes(x)))a.fail(422,"Existing choice is not allowed: "+row.id)}
+   if(typeof v==="number"&&(next.min!==undefined&&v<next.min||next.max!==undefined&&v>next.max))a.fail(422,"Existing number outside bounds: "+row.id)
+   if(typeof v==="string"&&["text","long_text"].includes(next.type)&&(next.min!==undefined&&v.length<next.min||next.max!==undefined&&v.length>next.max))a.fail(422,"Existing text outside bounds: "+row.id)
+   if(JSON.stringify(v)!==JSON.stringify(value))affected++
+   if(next.type!==old.type){bytes+=JSON.stringify(v).length;if(bytes>16000000)a.fail(413,"Conversion exceeds safe size");values.push({id:row.id,value:v})}
+  }
  }
  const last=a.list(app,"sr_events","resource = {:r}",{r:r.id},"-cursor",1)[0]
- const destructive=op==="delete"||next.type!==old.type||next.required!==old.required||next.unique!==old.unique||JSON.stringify(next.values)!==JSON.stringify(old.values)||next.min!==old.min||next.max!==old.max||next.max_files!==old.max_files||next.max_size!==old.max_size||JSON.stringify(next.mime_types)!==JSON.stringify(old.mime_types)
- const publicPlan={operation:op,field:old.id,before:old,after:next,order,affected,total:data.length,destructive,schema_revision:r.getInt("schema_revision"),cursor:last?last.getInt("cursor"):0}
- return {publicPlan,values,confirmation:$security.sha256(JSON.stringify(publicPlan))}
+ const destructive=op==="delete"||constraints(old,next)
+ const publicPlan={operation:op,field:old.id,before:old,after:next,order,affected,total,destructive,schema_revision:r.getInt("schema_revision"),cursor:last?last.getInt("cursor"):0}
+ return {publicPlan,values,validate,confirmation:$security.sha256(JSON.stringify(publicPlan))}
 }
 function apply(app,p,r,b){
  const planResult=plan(app,p,r,b),q=planResult.publicPlan
@@ -70,7 +79,7 @@ function apply(app,p,r,b){
  app.save(c)
  for(const v of planResult.values){const row=rows.rowBy(app,r,v.id);row.set(next.key,v.value);app.save(row)}
  // Validate the complete resulting dataset, not just converted cells.
- for(const row of a.list(app,c.id,"id != ''",{},"id",10001))app.validate(row)
+ if(planResult.validate)for(const row of a.list(app,c.id,"id != ''",{},"id",MAX_VALIDATE))app.validate(row)
  const after=q.operation==="delete"?defs.filter(d=>d.id!==old.id):q.order.map(id=>id===old.id?next:defs.find(d=>d.id===id))
  a.save(app,"sr_resources",{columns:after,schema_revision:q.schema_revision+1},r)
  a.event(app,p,r,"schema_changed","",{before:defs,after,affected:q.affected})

@@ -165,6 +165,13 @@ test('outbound webhooks: eligibility, isolation, delivery, retries, restart, end
   const tls=await until(async()=>{const d=await info(wd.id);return d.failed_total>=1&&d},90000,'tls failure');assert.equal(tls.last_failure.error,'tls');assert.equal(D.hits.length,0)
   assert.ok(!JSON.stringify(tls).includes('tok-secret'))
   await api(v+'/outbound/'+wd.id,'PATCH',{clear_failures:true},admin);assert.equal((await info(wd.id)).failed_total,0)
+  // ---- Failed events are kept and can be replayed once the receiver is fixed -------
+  const stuck=await info(wr.id);assert.ok(stuck.replayable>=1)
+  RD.mode='ok';const sentBefore=RD.hits.length
+  await api(v+'/outbound/'+wr.id+'/replay','POST',{},admin)
+  await until(async()=>(await info(wr.id)).pending===0,30000,'replay delivered')
+  const replayed=RD.events().slice(sentBefore);assert.ok(replayed.some(e=>e.id===failed.last_failure.event_id),'same event id on replay')
+  const clean=await info(wr.id);assert.equal(clean.replayable,0);assert.equal(clean.failed_total,0)
   // ---- Bounded queue: a stalled receiver cannot grow storage or fail saves --------
   const H=await receiver(certs);R.push(H);H.mode='hang'
   const wh=await mk({name:'Hang',url:H.url,fields:['amount']})

@@ -15,14 +15,10 @@ OUT="$(realpath -m "${1:-$REPO/release}")"
 cd "$REPO/frontend"
 [ -d node_modules ] || npm ci --no-audit --no-fund --loglevel=error
 npm run build >/dev/null
-./node_modules/.bin/tsc -p vendor/fflate/tsconfig.json
 
 rm -rf "$OUT" "$OUT.tar.gz" "$OUT.tar.gz.sha256"
 mkdir -p "$OUT"
 cp -r "$REPO/pb_hooks" "$REPO/pb_migrations" "$OUT/"
-mkdir -p "$OUT/pb_hooks/vendor/fflate"
-cp "$REPO/frontend/vendor/fflate/.archive-build/"*.js "$OUT/pb_hooks/vendor/fflate/"
-cp "$REPO/frontend/vendor/fflate/LICENSE" "$OUT/pb_hooks/vendor/fflate/"
 cp -r "$REPO/frontend/dist" "$OUT/pb_public"
 
 # Deterministic archive: same tree, same bytes.

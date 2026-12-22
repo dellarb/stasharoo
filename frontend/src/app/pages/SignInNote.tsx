@@ -9,19 +9,15 @@
 export function SignInNote() {
   return (
     <>
-      <p className="muted small">
-        Accounts are by invitation only. Ask an administrator if you need access.
-      </p>
+      <p className="muted small">Accounts are by invitation only. Ask an administrator if you need access.</p>
       <div className="signin-agent">
         <p className="small">
           Agents: use the API — <a href="/SKILL.md">SKILL.md</a> for instructions,{' '}
-          <a href="/openapi.json">openapi.json</a> for the contract, <a href="/docs">/docs</a> for the
-          reference.
+          <a href="/openapi.json">openapi.json</a> for the contract, <a href="/docs">/docs</a> for the reference.
         </p>
         <p className="muted small">
-          Readable without signing in: <a href="/api/index.json">/api/index.json</a> ·{' '}
-          <a href="/llms.txt">/llms.txt</a> · <a href="/robots.txt">/robots.txt</a>. Send scoped API
-          keys in the <code>X-Stasharoo-Key</code> header.
+          Readable without signing in: <a href="/api/index.json">/api/index.json</a> · <a href="/llms.txt">/llms.txt</a>{' '}
+          · <a href="/robots.txt">/robots.txt</a>. Send scoped API keys in the <code>X-Stasharoo-Key</code> header.
         </p>
       </div>
     </>

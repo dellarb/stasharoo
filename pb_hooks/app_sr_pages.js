@@ -38,11 +38,7 @@ function appName() {
 }
 
 function esc(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 }
 
 const AUTH_HEADER = "X-Stasharoo-Key"
@@ -286,7 +282,19 @@ function llmsTxt() {
 }
 
 function robotsTxt() {
-  return ["User-agent: *", "Allow: /", "Allow: /SKILL.md", "Allow: /openapi.json", "Allow: /llms.txt", "Allow: /api/index.json", "Disallow: /_/", "Disallow: /api/v1/", "Disallow: /public/v1/", "Disallow: /share/", ""].join("\n")
+  return [
+    "User-agent: *",
+    "Allow: /",
+    "Allow: /SKILL.md",
+    "Allow: /openapi.json",
+    "Allow: /llms.txt",
+    "Allow: /api/index.json",
+    "Disallow: /_/",
+    "Disallow: /api/v1/",
+    "Disallow: /public/v1/",
+    "Disallow: /share/",
+    "",
+  ].join("\n")
 }
 
 // /docs: the public documentation hub. The interactive console that needs a

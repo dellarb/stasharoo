@@ -49,9 +49,12 @@ routerUse((e) => {
   // core_routes.pb.js, so the core's shared header middleware has not run yet
   // when we answer. Set the same security headers here: the page is public
   // and same-origin only.
-  h.set("Content-Security-Policy", appConfig.contentSecurityPolicy ||
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
-    "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+  h.set(
+    "Content-Security-Policy",
+    appConfig.contentSecurityPolicy ||
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+        "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  )
   h.set("X-Content-Type-Options", "nosniff")
   h.set("X-Frame-Options", "DENY")
   h.set("Referrer-Policy", "no-referrer")

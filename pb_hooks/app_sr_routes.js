@@ -18,6 +18,12 @@ function response(e, fn) {
     return e.json(422, { error: "Operation failed validation or persistence" })
   }
 }
+// Deliver webhook events queued by this request's committed writes. Never throws: the write is done.
+function afterCommit(app) {
+  try {
+    require(__hooks + "/app_sr_outbound.js").flush(app, app.store().get("outbound:req:key"))
+  } catch (err) {}
+}
 function path(e, k) {
   return e.request.pathValue(k)
 }
@@ -34,8 +40,17 @@ function read(e, fn) {
 }
 // SQLite has one writer. Authenticate, then read and parse the whole request (and anything prepare() does with it)
 // before opening the transaction, so a slow upload cannot stall every other write. Permissions are re-checked inside.
+// Queue of webhook destinations written by this request; see app_sr_outbound.js flush().
+function begin(app) {
+  const store = app.store()
+  if (store.get("outbound:req:key")) return
+  const k = "outbound:req:" + $security.randomString(12)
+  store.set("outbound:req:key", k)
+  store.set(k, [])
+}
 function write(e, fn, prepare) {
   return response(e, () => {
+    begin(e.app)
     const who = a.principal(e),
       input = body(e),
       extra = prepare ? prepare(input, who) : undefined
@@ -43,6 +58,8 @@ function write(e, fn, prepare) {
     e.app.runInTransaction((app) => {
       result = fn(app, a.principal(e, app), input, extra)
     })
+    // Committed writes that queued webhook events deliver them now, once the lock is released.
+    afterCommit(e.app)
     return result
   })
 }
@@ -290,6 +307,8 @@ function users(e) {
   })
 }
 module.exports = {
+  begin,
+  afterCommit,
   response,
   read,
   write,

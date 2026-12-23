@@ -1,4 +1,5 @@
-// Outbound destinations. Management routes need a normal session or key; delivery runs from a cron job.
+// Outbound destinations. Management routes need a normal session or key; webhook delivery runs inside the
+// writing request after its transaction commits (app_sr_routes.js write), poll feeds on read.
 routerAdd("GET", "/api/v1/outbound", (e) => require(__hooks + "/app_sr_outbound.js").manage(e, "list"))
 routerAdd("POST", "/api/v1/outbound", (e) => require(__hooks + "/app_sr_outbound.js").manage(e, "create"))
 routerAdd("PATCH", "/api/v1/outbound/{id}", (e) => require(__hooks + "/app_sr_outbound.js").manage(e, "update"))
@@ -18,5 +19,3 @@ onRecordAfterCreateSuccess((e) => {
   e.app.store().set("outbound:seq", Date.now() + Math.random())
   e.next()
 }, "sr_outbound_items")
-cronAdd("stasharoo_outbound_prune", "*/10 * * * *", () => require(__hooks + "/app_sr_outbound.js").sweep($app))
-cronAdd("stasharoo_outbound", "* * * * *", () => require(__hooks + "/app_sr_outbound.js").tick($app))

@@ -109,7 +109,7 @@ async function receiver(dir, kind = "srv") {
   return r
 }
 test(
-  "outbound webhooks: eligibility, isolation, delivery, retries, restart, endpoint safety, terminal failure",
+  "outbound webhooks: eligibility, isolation, inline delivery, failures, replay, restart, endpoint safety",
   { skip: !PB, timeout: 420000 },
   async () => {
     const data = mkdtempSync(join(tmpdir(), "stasharoo-out-")),
@@ -244,11 +244,14 @@ test(
       assert.equal((await api(v + "/outbound", undefined, undefined, admin)).destinations.length, 0)
       await stop()
       // ---- Delivery ------------------------------------------------------------
+      const db0 = new DatabaseSync(join(data, "data.db"), { readOnly: true })
+      const items = () => db0.prepare("select count(*) n from sr_outbound_items").get().n
       await boot({
         OUTBOUND_ALLOW_PRIVATE: "1",
         OUTBOUND_CA_FILE: join(certs, "ca.pem"),
-        OUTBOUND_BACKOFF_MS: "400,400,400,400",
       })
+      const info = async (id) =>
+        (await api(v + "/outbound", undefined, undefined, admin)).destinations.find((d) => d.id === id)
       const A = await receiver(certs),
         B = await receiver(certs),
         C = await receiver(certs),
@@ -284,15 +287,17 @@ test(
         (await kreq("POST", { kind: "webhook", table: "orders", name: "x", events: ["row_added"], url: A.url })).s,
         403,
       )
-      const t0 = Date.now()
       const r1 = await api(
         v + "/tables/orders/rows",
         "POST",
         { amount: 5, email: "a@example.com", note: "private" },
         admin,
       )
-      assert.ok(Date.now() - t0 < 3000, "row save does not wait for delivery")
-      await until(() => A.hits.length >= 1 && B.hits.length >= 1, 90000, "first deliveries")
+      // Delivery is attempted once per request, after the transaction committed: already done when the
+      // response arrives, and no queue row is left behind.
+      assert.equal(A.hits.length, 1, "A delivered during the write request")
+      assert.equal(B.hits.length, 1, "B delivered during the write request")
+      assert.equal(items(), 0, "delivered items are not queued")
       const ea = A.events()[0],
         eb = B.events()[0]
       assert.equal(ea.type, "row_added")
@@ -312,8 +317,8 @@ test(
       // Updates: only destinations whose events and allowlist match.
       await api(v + "/tables/orders/rows/" + r1.id, "PATCH", { note: "changed" }, admin) // not allowlisted for A; B and C ... C has no allowlist
       await api(v + "/tables/orders/rows/" + r1.id, "PATCH", { amount: 6 }, admin)
-      await until(() => A.hits.length >= 2 && C.hits.length >= 2, 30000, "updates")
-      assert.equal(A.hits.length, 2)
+      assert.equal(A.hits.length, 2, "A updated")
+      await until(() => C.hits.length >= 2, 30000, "updates")
       assert.deepEqual(A.events()[1], { ...A.events()[1], type: "row_updated", revision: 3, data: { amount: 6 } })
       assert.equal(C.hits.length, 2)
       assert.equal(C.events()[0].data, undefined, "no allowlist means no values")
@@ -338,8 +343,6 @@ test(
       )
       await delay(1500)
       assert.deepEqual([A.hits.length, B.hits.length, C.hits.length], before)
-      const db0 = new DatabaseSync(join(data, "data.db"), { readOnly: true })
-      const items = () => db0.prepare("select count(*) n from sr_outbound_items").get().n
       // Committed bulk: one event per row, in order.
       await api(
         v + "/tables/orders/rows/bulk",
@@ -353,7 +356,7 @@ test(
         },
         admin,
       )
-      await until(() => A.hits.length >= 5, 30000, "bulk")
+      assert.equal(A.hits.length, 5)
       assert.deepEqual(
         A.events()
           .slice(2)
@@ -362,7 +365,7 @@ test(
       )
       assert.equal(new Set(A.events().map((e) => e.id)).size, 5)
       // Upsert, import-style writes and deletes: delete emits nothing.
-      await until(() => B.hits.length >= 4, 30000, "B bulk")
+      assert.equal(B.hits.length, 4)
       const del = A.hits.length + B.hits.length + C.hits.length
       await api(v + "/tables/orders/rows/" + r1.id, "DELETE", {}, admin)
       await delay(1500)
@@ -392,7 +395,7 @@ test(
         body: JSON.stringify({ hello: "world" }),
       })
       assert.equal(sent.status, 201)
-      await until(() => E.hits.length >= 1, 30000, "inbound event")
+      assert.equal(E.hits.length, 1, "inbound event delivered during the capture request")
       assert.equal(E.events()[0].type, "row_added")
       assert.equal(E.events()[0].data, undefined)
       assert.equal(E.events()[0].table, "captured")
@@ -401,47 +404,63 @@ test(
       const bb = B.hits.length
       await api(v + "/outbound/" + wb.id, "PATCH", { enabled: false }, admin)
       await api(v + "/tables/orders/rows", "POST", { amount: 20, email: "b@example.com" }, admin)
-      await until(() => A.hits.length >= 6, 30000, "A after disable")
+      assert.equal(A.hits.length, 6, "A delivered during the write request")
       assert.equal(B.hits.length, bb)
       await api(v + "/outbound/" + wb.id, "PATCH", { enabled: true }, admin)
-      // ---- Receiver downtime never fails saves; same event id on every attempt ----
+      // ---- Receiver downtime never fails saves; a failure is recorded, not retried on a timer ----
       T.mode = "fail"
       const wt = await mk({ name: "Flaky", url: T.url, fields: ["amount"] })
       const tStart = Date.now()
-      const rt = await api(v + "/tables/orders/rows", "POST", { amount: 77 }, admin)
-      assert.ok(Date.now() - tStart < 3000)
-      await until(() => T.hits.length >= 2, 60000, "retries start")
-      // ---- Restart with a queued event: the persisted item is retried ------------------
-      await stop()
+      await api(v + "/tables/orders/rows", "POST", { amount: 77 }, admin)
+      assert.ok(Date.now() - tStart < 12000, "save returns after the single attempt")
+      assert.equal(T.hits.length, 1, "one attempt per write")
+      await delay(1500)
+      assert.equal(T.hits.length, 1, "no retry without another write")
+      assert.equal((await info(wt.id)).pending, 1, "failed event kept as pending for the next write")
+      // Another write retries the earlier event first; its failure holds back the new one, in order.
+      await api(v + "/tables/orders/rows", "POST", { amount: 79 }, admin)
+      assert.equal(T.hits.length, 2, "one retry of 77; 79 waits behind it")
+      assert.deepEqual(
+        T.events().map((e) => e.data.amount),
+        [77, 77],
+      )
+      assert.equal(T.events()[1].id, T.events()[0].id, "retry keeps the event id")
+      // The third failed attempt makes 77 fail permanently; 80 (created by the same write) waits behind 79.
+      await api(v + "/tables/orders/rows", "POST", { amount: 80 }, admin)
+      const failed77 = await info(wt.id)
+      assert.equal(failed77.failed_total, 1, "77 failed after three failed attempts")
+      assert.equal(failed77.replayable, 1)
+      assert.match(failed77.last_failure.error, /^http_503$/)
+      assert.match(failed77.last_failure.event_id, /^evt_/)
+      assert.equal(failed77.pending, 2, "79 and 80 are still pending")
       T.mode = "ok"
-      const seenBefore = T.hits.length
-      await boot({
-        OUTBOUND_ALLOW_PRIVATE: "1",
-        OUTBOUND_CA_FILE: join(certs, "ca.pem"),
-        OUTBOUND_BACKOFF_MS: "400,400,400,400",
-      })
-      // Terminal failure may already have happened before the restart (5 attempts); accept either, but the event id must be constant.
-      await delay(100)
-      const ids = new Set(T.events().map((e) => e.id))
-      assert.equal(ids.size, 1, "one event id across attempts")
-      const info = async (id) =>
-        (await api(v + "/outbound", undefined, undefined, admin)).destinations.find((d) => d.id === id)
-      // Force a fresh persisted item across restart deterministically.
+      await api(v + "/tables/orders/rows", "POST", { amount: 81 }, admin)
+      // 79 and 80 were both created before 81 was written; the write tries three items in queue order.
+      const wtAfter = await info(wt.id)
+      assert.equal(wtAfter.pending, 0, "queue drained on the next write (up to three deliveries)")
+      assert.deepEqual(
+        T.events().slice(-3).map((e) => e.data.amount),
+        [79, 80, 81],
+      )
+      // ---- Restart: attempt counts persist with the items ----
       T.mode = "fail"
-      await api(v + "/tables/orders/rows", "POST", { amount: 78 }, admin)
-      const mark = T.hits.length
-      await until(() => T.hits.length > mark, 90000, "second event first attempt")
+      await api(v + "/tables/orders/rows", "POST", { amount: 82 }, admin)
+      assert.equal((await info(wt.id)).pending, 1)
       await stop()
       T.mode = "ok"
-      const evs = T.events()
-      const lastId = evs[evs.length - 1].id
       await boot({
         OUTBOUND_ALLOW_PRIVATE: "1",
         OUTBOUND_CA_FILE: join(certs, "ca.pem"),
-        OUTBOUND_BACKOFF_MS: "400,400,400,400",
       })
-      await until(async () => (await info(wt.id)).pending === 0, 90000, "queue drained after restart")
-      assert.ok(T.events().filter((e) => e.id === lastId).length >= 2, "same id retried after restart")
+      const tBefore = T.hits.length
+      await api(v + "/tables/orders/rows", "POST", { amount: 83 }, admin)
+      // The restarted process retries 82 and then delivers the new 83 in the same write.
+      assert.equal(T.hits.length, tBefore + 2, "retry after restart")
+      assert.deepEqual(
+        T.events().slice(-2).map((e) => e.data.amount),
+        [82, 83],
+      )
+      assert.equal((await info(wt.id)).pending, 0)
       // ---- Terminal failure surfaces on the destination -------------------------------
       const wr = await mk({ name: "Redirecting", url: A.url.replace("/hook", "/redir"), fields: ["amount"] })
       // Point the redirecting destination at its own receiver so redirects are observable.
@@ -451,47 +470,40 @@ test(
       RD.target = A.url
       await api(v + "/outbound/" + wr.id, "PATCH", { url: RD.url }, admin)
       const aBefore = A.hits.length
-      await api(v + "/tables/orders/rows", "POST", { amount: 99 }, admin)
-      const failed = await until(
-        async () => {
-          const d = await info(wr.id)
-          return d.failed_total >= 1 && d
-        },
-        90000,
-        "redirect terminal failure",
-      )
+      for (let i = 0; i < 3; i++) await api(v + "/tables/orders/rows", "POST", { amount: 99 }, admin)
+      const failed = await info(wr.id)
       assert.match(failed.last_failure.error, /^redirect_not_followed_302$/)
       assert.match(failed.last_failure.event_id, /^evt_/)
-      assert.equal(failed.pending, 0)
-      assert.equal(RD.hits.length, 5, "bounded attempts")
+      // A failed event at the head holds back later ones: the first three writes attempted 99 three times.
+      assert.equal(failed.pending, 2)
+      assert.equal(failed.failed_total, 1)
+      assert.equal(RD.hits.length, 3, "three writes, one bounded attempt each")
       assert.equal(
         A.hits.filter((h, i) => i >= aBefore && h.url === "/hook" && JSON.parse(h.body).data.amount === 99).length,
-        1,
-        "only the Amounts destination saw 99, redirect not followed",
+        3,
+        "only the Amounts destination saw 99 (once per write), redirect not followed",
       )
-      // Untrusted TLS is a terminal failure with a class, nothing leaked.
+      // Untrusted TLS is a failure with a class, nothing leaked (it fails permanently on the third write).
       const wd = await mk({ name: "Rogue", url: D.url, fields: ["amount"] })
-      await api(v + "/tables/orders/rows", "POST", { amount: 100 }, admin)
-      const tls = await until(
-        async () => {
-          const d = await info(wd.id)
-          return d.failed_total >= 1 && d
-        },
-        90000,
-        "tls failure",
-      )
+      for (let i = 0; i < 3; i++) await api(v + "/tables/orders/rows", "POST", { amount: 100 }, admin)
+      const tls = await info(wd.id)
       assert.equal(tls.last_failure.error, "tls")
       assert.equal(D.hits.length, 0)
       assert.ok(!JSON.stringify(tls).includes("tok-secret"))
       await api(v + "/outbound/" + wd.id, "PATCH", { clear_failures: true }, admin)
       assert.equal((await info(wd.id)).failed_total, 0)
-      // ---- Failed events are kept and can be replayed once the receiver is fixed -------
+      // ---- Failed events are kept and replayed once the receiver is fixed ----------------
       const stuck = await info(wr.id)
       assert.ok(stuck.replayable >= 1)
       RD.mode = "ok"
       const sentBefore = RD.hits.length
       await api(v + "/outbound/" + wr.id + "/replay", "POST", {}, admin)
-      await until(async () => (await info(wr.id)).pending === 0, 30000, "replay delivered")
+      // Replay clears the failure and re-queues the event; the same request delivers it and the next two
+      // items (three per request), leaving the remaining ones for a later write or another replay.
+      assert.equal(RD.hits.length, sentBefore + 3, "three items delivered during the replay request")
+      for (let i = 0; i < 4 && (await info(wr.id)).pending > 0; i++)
+        await api(v + "/outbound/" + wr.id + "/replay", "POST", {}, admin)
+      assert.equal((await info(wr.id)).pending, 0, "repeated replay drained the queue")
       const replayed = RD.events().slice(sentBefore)
       assert.ok(
         replayed.some((e) => e.id === failed.last_failure.event_id),
@@ -505,12 +517,15 @@ test(
       R.push(H)
       H.mode = "hang"
       const wh = await mk({ name: "Hang", url: H.url, fields: ["amount"] })
-      await api(
-        v + "/tables/orders/rows/bulk",
-        "POST",
-        { operations: Array.from({ length: 500 }, (_, i) => ({ operation: "create", data: { amount: i } })) },
-        admin,
-      )
+      // A stalled receiver times out each write after the POST timeout; two bulk writes of 260 rows fill the
+      // 500 pending cap, so the single row after them is dropped and counted.
+      for (let b = 0; b < 2; b++)
+        await api(
+          v + "/tables/orders/rows/bulk",
+          "POST",
+          { operations: Array.from({ length: 260 }, (_, i) => ({ operation: "create", data: { amount: b * 260 + i } })) },
+          admin,
+        )
       await api(v + "/tables/orders/rows", "POST", { amount: 1000 }, admin)
       const full = await info(wh.id)
       assert.ok(full.pending <= 500)

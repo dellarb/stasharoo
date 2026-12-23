@@ -3,14 +3,18 @@
 const a = require(__hooks + "/app_sr_auth.js")
 const s = require(__hooks + "/app_sr_schema.js")
 const rt = require(__hooks + "/app_sr_routes.js")
+// Webhook delivery is attempted inside the writing request, after its transaction commits and before the
+// response is written; there is no scheduler or background retry. A failed event is retried by the next
+// write that emits to the same destination, and fails permanently after MAX_ATTEMPTS failed attempts;
+// failed events are kept (bounded) for an explicit replay.
 const TYPES = ["row_added", "row_updated"],
   KINDS = ["webhook", "feed"]
 const MAX_PENDING = 500,
   MAX_FAILED = 500,
-  MAX_ATTEMPTS = 5,
+  MAX_ATTEMPTS = 3,
+  MAX_PASS = 3,
   MAX_DATA = 1048576,
-  TICK_MS = 58000,
-  BACKOFF = [10000, 60000, 300000, 1800000]
+  REQ_KEY = "outbound:req:key"
 const env = (k) => String($os.getenv(k) || "")
 // ---- Endpoint safety -------------------------------------------------------
 function v4(h) {
@@ -167,11 +171,20 @@ function emit(app, r, ev, op, row, after, delta) {
       event_id: evt.id,
       payload: evt,
       attempts: 0,
-      next_at: 0,
       at: Date.now(),
     })
     if (kind === "feed") require(__hooks + "/app_sr_outbound_feed.js").trim(app, d)
+    else enqueue(app, d.id)
   }
+}
+// Destinations whose events were written in this request; rt.write delivers them after the commit.
+function enqueue(app, dest) {
+  const store = app.store(),
+    k = store.get(REQ_KEY)
+  if (!k) return
+  const list = store.get(k) || []
+  if (!list.includes(dest)) list.push(dest)
+  store.set(k, list)
 }
 // ---- Delivery --------------------------------------------------------------
 function quote(v) {
@@ -264,84 +277,59 @@ function post(d, payload) {
     } catch (e) {}
   }
 }
-function backoff(n) {
-  const custom = env("OUTBOUND_BACKOFF_MS")
-  if (custom) {
-    const l = custom
-      .split(",")
-      .map(Number)
-      .filter((x) => x >= 0)
-    if (l.length) return l[Math.min(n - 1, l.length - 1)]
+function recordFailure(app, d, item, error) {
+  const n = item.getInt("attempts") + 1,
+    now = new Date().toISOString()
+  // An event fails permanently on its MAX_ATTEMPTS-th failed attempt; the bounded record is kept for replay.
+  if (n < MAX_ATTEMPTS) {
+    item.set("attempts", n)
+    app.save(item)
+    return
   }
-  return BACKOFF[Math.min(n - 1, BACKOFF.length - 1)]
+  item.set("attempts", n)
+  item.set("failed", true)
+  app.save(item)
+  const extra = app.countRecords("sr_outbound_items", $dbx.hashExp({ dest: d.id, failed: true })) - MAX_FAILED
+  if (extra > 0)
+    for (const old of a.list(app, "sr_outbound_items", "dest = {:d} && failed = true", { d: d.id }, "cursor", extra))
+      app.delete(old)
+  d.set("failed_total", d.getInt("failed_total") + 1)
+  d.set("last_failure", { at: now, event_id: item.getString("event_id"), error, attempts: n })
+  app.save(d)
+  return true
 }
-function attempt(app, d, item) {
-  const res = post(d, a.json(item, "payload", {})),
-    now = Date.now(),
-    n = item.getInt("attempts") + 1
-  if (res.ok) {
+// Up to MAX_PASS attempts per request per destination: pending events are tried in order; a failure stops
+// delivery for this destination so order is kept, and later events wait for the next write.
+function deliver(app, d) {
+  for (const item of a.list(app, "sr_outbound_items", "dest = {:d} && failed = false", { d: d.id }, "cursor", MAX_PASS)) {
+    const res = post(d, a.json(item, "payload", {}))
+    if (!res.ok) {
+      recordFailure(app, d, item, res.error)
+      return
+    }
     app.delete(item)
-    d.set("last_success", new Date(now).toISOString())
+    d.set("last_success", new Date().toISOString())
     app.save(d)
-    return true
   }
-  if (n >= MAX_ATTEMPTS) {
-    // Kept (bounded) so it can be replayed once the receiver is fixed.
-    item.set("attempts", n)
-    item.set("failed", true)
-    app.save(item)
-    const extra = app.countRecords("sr_outbound_items", $dbx.hashExp({ dest: d.id, failed: true })) - MAX_FAILED
-    if (extra > 0)
-      for (const old of a.list(app, "sr_outbound_items", "dest = {:d} && failed = true", { d: d.id }, "cursor", extra))
-        app.delete(old)
-    d.set("failed_total", d.getInt("failed_total") + 1)
-    d.set("last_failure", {
-      at: new Date(now).toISOString(),
-      event_id: item.getString("event_id"),
-      error: res.error,
-      attempts: n,
-    })
-    app.save(d)
-  } else {
-    item.set("attempts", n)
-    item.set("next_at", now + backoff(n))
-    app.save(item)
-  }
-  return false
 }
-// One pass over every enabled webhook; each keeps strict order, so a waiting retry holds back later events of that destination only.
-function pass(app) {
-  let work = 0
-  for (const d of a.list(app, "sr_outbound", "kind = 'webhook' && enabled = true", {}, "created", 100)) {
+// Run by rt.write after the transaction committed, so only committed events are delivered, once per
+// destination per request, before the response is returned. Never throws: the write has already succeeded.
+function flush(app, key) {
+  const store = app.store()
+  store.remove(REQ_KEY)
+  if (!key) return
+  const list = store.get(key) || []
+  store.remove(key)
+  for (const id of list) {
+    const d = a.byId(app, "sr_outbound", id)
+    if (!d || d.getString("kind") !== "webhook" || !d.getBool("enabled")) continue
     const r = a.byId(app, "sr_resources", d.getString("resource"))
     if (!r || r.getString("trashed_at")) continue
-    const item = a.list(app, "sr_outbound_items", "dest = {:d} && failed = false", { d: d.id }, "cursor", 1)[0]
-    if (!item || item.getInt("next_at") > Date.now()) continue
-    attempt(app, d, item)
-    work++
-  }
-  return work
-}
-// Run from a cron job; polls for due items for up to a minute. One runner at a time.
-function tick(app) {
-  const store = app.store(),
-    mine = []
-  store.getOrSet("outbound:worker", () => {
-    mine.push(1)
-    return 1
-  })
-  if (!mine.length) return
-  try {
-    if (!a.first(app, "sr_outbound", "kind = 'webhook' && enabled = true", {})) return
-    const stop = Date.now() + TICK_MS
-    while (Date.now() < stop) {
-      try {
-        if (pass(app)) continue
-      } catch (e) {}
-      sleep(300)
+    try {
+      app.runInTransaction((tx) => deliver(tx, tx.findRecordById("sr_outbound", id)))
+    } catch (e) {
+      console.warn("Stasharoo webhook delivery failed")
     }
-  } finally {
-    store.remove("outbound:worker")
   }
 }
 // ---- Management API --------------------------------------------------------
@@ -478,13 +466,13 @@ function manage(e, op) {
       for (const item of failed) {
         item.set("failed", false)
         item.set("attempts", 0)
-        item.set("next_at", 0)
         app.save(item)
       }
       d.set("failed_total", Math.max(0, d.getInt("failed_total") - failed.length))
       d.set("last_failure", null)
       app.save(d)
       a.event(app, p, r, "outbound_replayed", "", { destination: d.id, events: failed.length })
+      enqueue(app, d.id)
       return info(app, d, r)
     }
     if (op === "receiver_create") {
@@ -543,12 +531,11 @@ function manage(e, op) {
   })
 }
 module.exports = {
-  sweep: (app) => require(__hooks + "/app_sr_outbound_feed.js").sweep(app),
   remove,
   manage,
   emit,
-  tick,
-  pass,
+  flush,
+  REQ_KEY,
   safeTarget,
   publicIp,
   parseUrl,

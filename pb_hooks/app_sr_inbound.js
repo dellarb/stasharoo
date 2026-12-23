@@ -372,6 +372,8 @@ function store(app, src, r, raw, payload, key, vals, warn) {
     if (warn) b.note = warn
     out = { id: rows.mutate(tx, actor(src), r, "create", "", b).id }
   })
+  // Deliver webhook events of the captured row now that it committed.
+  if (out.id) require(__hooks + "/app_sr_routes.js").afterCommit(app)
   return out
 }
 function recordFailure(app, src, r, reason) {
@@ -417,6 +419,7 @@ function receive(e) {
   const log = src.getBool("log_failures")
   const reject = (status, reason) =>
     e.json(status, log ? { error: reason, logged: recordFailure(app, src, r, reason) } : { error: reason })
+  require(__hooks + "/app_sr_routes.js").begin(app)
   try {
     const c = check(r, log)
     if (c.additions.length || c.problems.length) return reject(409, "Table no longer fits this source")

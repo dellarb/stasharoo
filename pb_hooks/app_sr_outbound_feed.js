@@ -49,12 +49,6 @@ function trim(app, d) {
     app.save(d)
   }
 }
-function sweep(app) {
-  for (const d of a.list(app, "sr_outbound", "kind = 'feed'", {}, "created", 200))
-    try {
-      app.runInTransaction((tx) => trim(tx, tx.findRecordById("sr_outbound", d.id)))
-    } catch (e) {}
-}
 // Settings that decide what a feed holds: changing them forgets old events, so older checkpoints are reported expired.
 function changed(app, d) {
   const o = d.original()
@@ -281,4 +275,4 @@ function feed(e) {
     for (const n of slots) store.remove(n)
   }
 }
-module.exports = { feed, trim, sweep, changed, reset, info, mintKey, revokeKey, head, activeWaits, HEADER }
+module.exports = { feed, trim, changed, reset, info, mintKey, revokeKey, head, activeWaits, HEADER }

@@ -4,4 +4,3 @@ routerAdd("GET", "/api/v1/admin/usage", (e) => require(__hooks + "/app_sr_admin.
 routerAdd("DELETE", "/api/v1/recycle-bin/{id}", (e) => require(__hooks + "/app_sr_admin.js").route(e, "purge"))
 routerAdd("GET", "/api/v1/activity", (e) => require(__hooks + "/app_sr_admin.js").activity(e))
 routerAdd("PUT", "/api/v1/{kind}/{ref}/owner", (e) => require(__hooks + "/app_sr_admin.js").transfer(e))
-cronAdd("stasharoo_retention", "17 * * * *", () => require(__hooks + "/app_sr_admin.js").cleanup($app))

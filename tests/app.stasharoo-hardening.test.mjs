@@ -369,7 +369,7 @@ test("runtime: data round-trips, scale, history, secrets and locking", { skip: !
     ).run(old.id)
     await api(rows + "/" + old.id, "PATCH", { code: "kept", _revision: 1 }, admin)
     await api(v + "/admin/settings", "PATCH", { history_days: 1 }, admin)
-    await api("/api/crons/stasharoo_retention", "POST", undefined, s.superuser, 204)
+    await api("/api/crons/stasharoo_housekeeping", "POST", undefined, s.superuser, 204)
     await until(
       () => db.prepare("SELECT COUNT(*) AS n FROM sr_events").get().n < before / 2,
       "retention did not clear the backlog: " + s.log().slice(-1500),

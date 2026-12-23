@@ -247,7 +247,7 @@ test("aws-chunked framing produced by the test client is self-consistent", () =>
   assert.match(trailer.toString(), /x-amz-checksum-crc32:/)
 })
 
-test("stale multipart uploads are cleaned up after 24 hours (cron stasharoo_s3_cleanup)", () => {
+test("stale multipart uploads are cleaned up after 24 hours (cron stasharoo_housekeeping)", () => {
   // Load app_sr_s3.js with in-memory stubs; cleanup(app) must drop old uploads with their parts only.
   const parts = { u1: [{ id: "p1" }, { id: "p2" }], u2: [{ id: "p3" }], u3: [] },
     deleted = [],

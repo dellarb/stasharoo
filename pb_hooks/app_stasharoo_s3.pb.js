@@ -54,4 +54,3 @@ routerAdd("POST", "/s3/{bucket}", (e) => require(__hooks + "/app_sr_s3.js").hand
 routerAdd("POST", "/s3/{bucket}/{key...}", (e) => require(__hooks + "/app_sr_s3.js").handle(e), $apis.bodyLimit(0))
 routerAdd("GET", "/s3", (e) => require(__hooks + "/app_sr_s3.js").handle(e))
 routerAdd("GET", "/s3/{$}", (e) => require(__hooks + "/app_sr_s3.js").handle(e))
-cronAdd("stasharoo_s3_cleanup", "43 * * * *", () => require(__hooks + "/app_sr_s3.js").cleanup($app))

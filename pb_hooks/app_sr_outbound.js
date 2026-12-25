@@ -408,6 +408,12 @@ function name(v) {
   return v.trim()
 }
 function manage(e, op) {
+  // Stored feed settings, read before an edit changes them: see outbound_feed.changed().
+  const before = () => {
+    const id = rt.path(e, "id"),
+      d = /^[a-z0-9]{15}$/.test(id) ? a.byId(e.app, "sr_outbound", id) : null
+    return d ? { events: d.getString("events"), fields: d.getString("fields"), enabled: d.getBool("enabled") } : {}
+  }
   if (op === "list")
     return rt.read(e, (app, p) => ({
       destinations: a
@@ -518,7 +524,7 @@ function manage(e, op) {
       for (const it of a.list(app, "sr_outbound_items", "dest = {:d} && failed = true", { d: d.id }, "", MAX_FAILED))
         app.delete(it)
     }
-    if (d.getString("kind") === "feed") require(__hooks + "/app_sr_outbound_feed.js").changed(app, d)
+    if (d.getString("kind") === "feed") require(__hooks + "/app_sr_outbound_feed.js").changed(app, d, before())
     else if (!d.getBool("enabled"))
       for (const it of a.list(app, "sr_outbound_items", "dest = {:d}", { d: d.id }, "", 100000)) app.delete(it)
     app.save(d)

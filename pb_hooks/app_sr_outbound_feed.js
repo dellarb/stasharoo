@@ -28,7 +28,9 @@ function items(app, d, after, limit) {
 }
 // ---- Retention (runs inside the writer's transaction, and lazily on read) ----
 function trim(app, d) {
-  let floor = 0
+  // Start from the stored floor: an earlier trim's floor must not be lost when this pass deletes nothing
+  // (the aged-out events' checkpoints have to stay expired).
+  let floor = d.getInt("pruned_to")
   const cutoff = Date.now() - retainMs()
   for (;;) {
     const old = a.list(app, "sr_outbound_items", "dest = {:d} && at < {:t}", { d: d.id, t: cutoff }, "cursor", 200)
@@ -50,11 +52,12 @@ function trim(app, d) {
   }
 }
 // Settings that decide what a feed holds: changing them forgets old events, so older checkpoints are reported expired.
-function changed(app, d) {
-  const o = d.original()
+// The stored values are passed in (`before`, read before the edit was applied): the record being saved already
+// carries the new ones and record.original() was observed to equal them while this update runs.
+function changed(app, d, before) {
   if (
-    ["events", "fields"].some((k) => o.getString(k) !== d.getString(k)) ||
-    o.getBool("enabled") !== d.getBool("enabled")
+    ["events", "fields"].some((k) => before[k] !== d.getString(k)) ||
+    !!before.enabled !== d.getBool("enabled")
   )
     reset(app, d)
 }

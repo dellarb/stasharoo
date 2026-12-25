@@ -101,7 +101,10 @@ not listed. ETags are opaque (not MD5). Not supported: creating/deleting buckets
 ACLs, tagging, policies, anonymous access, virtual-hosted style. Integrity modes not implemented are rejected
 explicitly (for example `STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER` and checksum algorithms outside CRC32,
 CRC32C, SHA-1, SHA-256).
-Every S3 write is audited like REST (`via: "s3"` in the event delta, actor `key:<id>`).
+Every S3 write is audited like REST (`via: "s3"` in the event delta, actor `key:<id>`). The verified body hash is
+kept on the file row as `sha256` when the request carries one (a hex `x-amz-content-sha256`, an SDK SHA-256
+checksum on a non-chunked upload, SHA-256 part checksums on a multipart upload, or a whole-object copy of a row
+that has one); S3-chunked bodies without those headers leave it empty, as before.
 
 ### Streaming, integrity and stock-runtime limits
 

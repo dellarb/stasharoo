@@ -507,9 +507,14 @@ test(
       r = await c.send("GET", "/s3/files-test/dir/hello.txt")
       assert.equal(r.text, "replacement")
       assert.equal(r.headers.get("x-amz-meta-author"), null, "metadata is replaced with the object")
-      // REST sees the same row and streams it
+      // REST sees the same row and streams it; the verified body hash is kept on the row as sha256, as REST uploads do
       const files = await api(v + "/buckets/files-test/files", undefined, undefined, admin)
       assert.equal(files.files.length, 2, "file + implicit parent folder")
+      assert.equal(
+        files.files.find((f) => f.path === "dir/hello.txt").sha256,
+        createHash("sha256").update(body2).digest("hex"),
+        "S3 PUT stores the verified sha256 on the file row",
+      )
       const row = files.files.find((f) => f.path === "dir/hello.txt")
       assert.equal(row.byte_size, body2.length)
       assert.equal(row.mime_type, "application/octet-stream")
@@ -582,6 +587,7 @@ test(
         s3.findAll(x, "CommonPrefixes").map((p) => s3.textOf(p, "Prefix")),
         ["a/", "b/", "dir/"],
       )
+      assert.ok(r.text.indexOf("<CommonPrefixes>") < r.text.indexOf("<Contents>"), "CommonPrefixes precede Contents, as in S3")
       // v1 delimiter + NextMarker
       r = await c.send("GET", "/s3/files-test", { query: "delimiter=%2F&max-keys=2" })
       x = s3.xml(r.text)
@@ -1489,6 +1495,7 @@ s3.delete_objects(Bucket='files-test',Delete={'Objects':[{'Key':'a/1'},{'Key':'a
 assert 'presigned.txt' not in [o['Key'] for o in s3.list_objects_v2(Bucket='files-test').get('Contents',[])]
 s3.copy_object(Bucket='files-test',Key='copy.txt',CopySource='files-test/meta.txt')
 assert s3.get_object(Bucket='files-test',Key='copy.txt')['Body'].read()==b'hello'
+# botocore 1.45+ sends x-amz-checksum-sha256 (base64) with a non-chunked put; the row keeps that hash as sha256
 print('boto3 ok')
 `
       const r = spawnSync(PY, ["-c", script, base + "/s3", cred.access_key_id, cred.secret_access_key], {

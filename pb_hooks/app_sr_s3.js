@@ -304,6 +304,13 @@ function buildPlan(e, au, isTrailerMode) {
       .map((x) => x.trim())
       .includes("aws-chunked")
   plan.streaming = plan.mode === "signed" || plan.mode === "unsigned-trailer"
+  // The body hash is only known from the bytes for streaming payloads. A hex payload hash (or an SDK SHA-256
+  // checksum for a payload that is not aws-chunked) is stored on the file row as sha256 once verified.
+  if (!plan.payloadHash && plan.mode === "raw") {
+    const sdkAlg = h("x-amz-sdk-checksum-algorithm").trim().toLowerCase()
+    const declared = h("x-amz-checksum-sha256").trim()
+    if (sdkAlg === "sha256" && declared) plan.payloadHash = declared
+  }
   if (!plan.streaming && awsChunked)
     err(400, "InvalidRequest", "Content-Encoding: aws-chunked requires a streaming payload mode")
   const sdk = h("x-amz-sdk-checksum-algorithm").trim().toLowerCase()
@@ -628,6 +635,7 @@ function stageUpload(e, au, max) {
       dir: st.dir,
       size: info.size,
       head: info.head,
+      sha256: /^[a-f0-9]{64}$/.test(info.plan.payloadHash) ? info.plan.payloadHash : "",
       checksumAlg: checked.checksumAlg,
       checksumValue: checked.checksumValue,
       cleanup() {
@@ -811,7 +819,9 @@ function store(app, p, r, path, staged, hdr, etag, folder = false) {
     original_name: name.slice(0, 255),
     byte_size: size,
     mime_type: type,
-    sha256: "",
+    // S3 uploads keep the verified body hash on the row, as REST uploads do; without one the row has no
+    // sha256 and downloads/S3 fall back to the opaque ETag (etagOf).
+    sha256: staged.sha256 || "",
     etag,
     s3_meta: hdr,
     revision: old ? old.getInt("revision") + 1 : 1,
@@ -1019,6 +1029,7 @@ function listObjects(e, app, p, r, q) {
         ? tag("NextMarker", k(next[0] === "i" ? out[out.length - 1].cp : out[out.length - 1].row.getString("path")))
         : "")
   }
+  body += prefixes.map((x) => "<CommonPrefixes>" + tag("Prefix", k(x.cp)) + "</CommonPrefixes>").join("")
   body += objects
     .map(
       (x) =>
@@ -1031,7 +1042,6 @@ function listObjects(e, app, p, r, q) {
         "</Contents>",
     )
     .join("")
-  body += prefixes.map((x) => "<CommonPrefixes>" + tag("Prefix", k(x.cp)) + "</CommonPrefixes>").join("")
   return xml(e, 200, body + "</ListBucketResult>")
 }
 function deleteObjects(e, app, p, r, au) {
@@ -1111,6 +1121,8 @@ function copyObject(e, app, p, r, path, hdr) {
     size = end - start + 1
   if (size > limit(app, r)) tooLarge(limit(app, r))
   const staged = stageStored(app, row, start, size)
+  // A whole-object copy keeps the source's sha256; a ranged copy has no hash for the new bytes.
+  staged.sha256 = start === 0 && size === total ? row.getString("sha256") : ""
   try {
     const out = tx(e, (t) =>
       store(t, p, r, path, staged, replace ? hdr : a.json(row, "s3_meta", { user: {} }), a.secret()),
@@ -1145,6 +1157,11 @@ function partChecksumXml(row) {
   if (!alg || !val) return ""
   const name = { crc32: "ChecksumCRC32", crc32c: "ChecksumCRC32C", sha1: "ChecksumSHA1", sha256: "ChecksumSHA256" }[alg]
   return name ? tag(name, val) : ""
+}
+function multipartSha256(parts) {
+  return parts.length && parts.every((x) => x.getString("checksum_algorithm") === "sha256" && /^[A-Za-z0-9+/]{43}=$/.test(x.getString("checksum")))
+    ? parts.map((x) => x.getString("checksum")).join("")
+    : ""
 }
 function listParts(e, app, p, r, path, q) {
   a.requirePerm(app, p, r, "read")
@@ -1393,7 +1410,7 @@ function multipart(e, app, p, r, path, q, au, method) {
     }
     st.close()
     ok = true
-    const staged = { path: st.path, dir: st.dir, size: total, head }
+    const staged = { path: st.path, dir: st.dir, size: total, head, sha256: multipartSha256(parts) }
     const row = tx(e, (t) => {
       const live = upload(t, id, r, path),
         out = store(t, p, r, path, staged, a.json(live, "meta", { user: {} }), a.secret() + "-" + parts.length)

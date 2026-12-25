@@ -31,6 +31,10 @@ Everything is in `./data`, including `app.env`. Stop, copy, start; `set -e` make
 
 If it fails, the service is still stopped: fix the cause, then `docker compose start pocketbase`. Restore by moving `data` aside, extracting the archive and running `docker compose up -d`. More options are in [production docs](docs/production.md).
 
+**Online backup.** `/_/` → Settings → Backups creates and downloads a zip of `pb_data` (not `app.env`). From a script, `GET /api/backups/{key}` answers 403 to a normal superuser auth token: first `POST /api/files/token` with that token, then download with `?token=<file token>`.
+
+**Disk headroom.** A REST upload or replacement needs free space of at least twice the file size (a temporary multipart copy plus the stored file). When the disk is full it fails with 422 "Operation failed validation or persistence" and a replaced file keeps its old content.
+
 **Secrets.** S3 secrets and outbound webhook tokens are encrypted with `PB_ENCRYPTION_KEY` (when it is 32 characters; without it they are stored as plain text). Rows and files are not encrypted. A backup that contains `app.env` also contains the key, so store backups encrypted and access-controlled. Changing the key makes the stored S3 secrets and webhook tokens unusable: rotate them in the UI afterwards.
 
 ## How data behaves

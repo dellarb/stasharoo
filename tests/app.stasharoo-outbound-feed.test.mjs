@@ -423,6 +423,19 @@ test(
         200,
         "a checkpoint past the removed event is fine",
       )
+      // Every retained event ages out, then another write trims them: the earlier checkpoint is still expired.
+      await api(v + "/tables/orders/rows", "POST", { amount: 501 }, admin2)
+      await api(v + "/tables/orders/rows", "POST", { amount: 502 }, admin2)
+      const caughtUp = await ok(k1.token, "checkpoint=" + young.checkpoint + "&wait=0")
+      await delay(3600)
+      await api(v + "/tables/orders/rows", "POST", { amount: 503 }, admin2)
+      assert.equal((await poll(k1.token, "checkpoint=" + young.checkpoint + "&wait=0")).status, 410)
+      // A receiver that had already read them lost nothing and carries on.
+      const next = await ok(k1.token, "checkpoint=" + caughtUp.checkpoint + "&wait=0")
+      assert.deepEqual(
+        next.events.map((e) => e.data.amount),
+        [503],
+      )
     } finally {
       child?.kill()
       await delay(300)
